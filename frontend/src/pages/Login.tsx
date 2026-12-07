@@ -27,9 +27,10 @@ function GoogleButton() {
         failed(data.message || "Please try again.");
         return;
       }
-      setUser(data.user);
-      // Start the campus session too, so the other campus apps open signed in.
-      void shareSignInWithCampus(credentialResponse.credential);
+      // Start the campus session too, so the other campus apps open signed in. Done before
+      // setUser so the campus check (UserContext) never sees this sign-in without its session.
+      const campus = await shareSignInWithCampus(credentialResponse.credential);
+      setUser({ ...data.user, campus });
       navigate("/");
     } catch {
       failed("The server couldn't be reached. Check your connection and try again.");
