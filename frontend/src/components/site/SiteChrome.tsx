@@ -4,6 +4,7 @@ import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useUser } from "@/pages/UserContext";
 import { useSiteConfig } from "@/data/siteConfig";
 import { useSiteContent } from "@/data/siteContent";
+import { endCampusSession } from "@/lib/campusSso";
 import "./site.css";
 
 export const PLATFORM_LINKS = [
@@ -58,6 +59,8 @@ function useAccount() {
   const adminUrl = useSiteConfig()?.planeAdminUrl;
   const logout = () => {
     setUser(null);
+    // End the campus session as well; otherwise the next page load signs the user back in.
+    void endCampusSession();
     navigate("/login");
   };
   const roleLinks = <>
