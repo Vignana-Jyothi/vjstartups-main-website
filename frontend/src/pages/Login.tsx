@@ -1,9 +1,10 @@
 import { GoogleLogin, GoogleOAuthProvider } from "@react-oauth/google";
 import { BrandMark } from "@/components/site/SiteChrome";
 import "@/components/design-system/page-hero.css";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useUser } from "./UserContext";
 import { API_BASE } from "@/config/api";
+import { shareSignInWithCampus } from "@/lib/campusSso";
 import { useSiteConfig } from "@/data/siteConfig";
 import { toast } from "@/components/ui/use-toast";
 
@@ -27,6 +28,8 @@ function GoogleButton() {
         return;
       }
       setUser(data.user);
+      // Start the campus session too, so the other campus apps open signed in.
+      void shareSignInWithCampus(credentialResponse.credential);
       navigate("/");
     } catch {
       failed("The server couldn't be reached. Check your connection and try again.");
@@ -49,6 +52,10 @@ function GoogleButton() {
 // here instead of wrapping the whole app. Its client id comes from the backend (see siteConfig).
 const Login = () => {
   const config = useSiteConfig();
+  const { user } = useUser();
+
+  // Already signed in (for example by a campus session picked up on load): nothing to do here.
+  if (user) return <Navigate to="/" replace />;
 
   return (
     <section className="auth">
