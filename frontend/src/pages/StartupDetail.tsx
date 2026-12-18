@@ -24,13 +24,56 @@ import { formatFundingStatus, getStartupImageUrl } from "@/utils/startupFormatte
 import axios from "axios";
 import { API_BASE } from "@/config/api";
 
+interface StartupMilestone {
+  title: string;
+  date?: string;
+  completed?: boolean;
+}
+
+interface StartupTeamMember {
+  name: string;
+  role?: string;
+}
+
+interface StartupDetailData {
+  id: string;
+  startupName?: string;
+  name?: string;
+  tagline?: string;
+  description?: string;
+  businessModel?: string;
+  keyFeatures?: string[];
+  technologyStack?: string[];
+  marketSize?: string;
+  annualGrowthRate?: string;
+  targetUsers?: string;
+  milestones?: StartupMilestone[];
+  founders?: string;
+  upvotes?: number;
+  views?: number;
+  fundingStatus?: string;
+  stage?: number;
+  coverImage?: string;
+  logo?: string;
+  website?: string;
+  teamSize?: number | string;
+  team?: StartupTeamMember[];
+  revenue?: string;
+  customers?: string;
+  supportPrograms?: string[];
+  pitchDeck?: string;
+  onePager?: string;
+  createdBy?: string | { email?: string };
+}
+
 export default function StartupDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { toast } = useToast();
   const { user } = useUser();
-  const [startup, setStartup] = useState<any>(null);
+  const [startup, setStartup] = useState<StartupDetailData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "missing" | "error" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [hasUpvoted, setHasUpvoted] = useState(false);
 
@@ -49,13 +92,14 @@ export default function StartupDetail() {
   const formatDate = (dateString: string) => {
     try {
       const date = new Date(dateString);
+      if (isNaN(date.getTime())) return dateString || "—";
       return date.toLocaleDateString('en-GB', {
         day: 'numeric',
         month: 'short',
         year: 'numeric'
       });
     } catch (error) {
-      return dateString; // Fallback to original string if parsing fails
+      return dateString || "—"; // Fallback to original string if parsing fails
     }
   };
 
@@ -64,7 +108,7 @@ export default function StartupDetail() {
 
     try {
       const upvotes = await upvoteStartup(id);
-      setStartup((current: any) => (current ? { ...current, upvotes } : current));
+      setStartup((current) => (current ? { ...current, upvotes } : current));
       setHasUpvoted(true);
     } catch (error) {
       console.error("Error upvoting startup:", error);
@@ -106,8 +150,12 @@ export default function StartupDetail() {
       try {
         const response = await axios.get(`${API_BASE}/startup-api/${id}`);
         setStartup(response.data);
-      } catch (err) {
+      } catch (err: unknown) {
         console.error('Error fetching startup:', err);
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        if (status === 401) setLoadError("auth");
+        else if (status === 404) setLoadError("missing");
+        else setLoadError("error");
         setStartup(null);
       } finally {
         setLoading(false);
@@ -116,6 +164,9 @@ export default function StartupDetail() {
     
     if (id) {
       fetchStartup();
+    } else {
+      setLoadError("missing");
+      setLoading(false);
     }
   }, [id]);
 
@@ -134,8 +185,18 @@ export default function StartupDetail() {
       <div className="page-shell lx dt" style={accent}>
         <div className="lx-section">
           <div className="lx-empty">
-            <strong>Startup not found</strong>
-            <Link to="/startups" className="lx-cta">All startups ↗</Link>
+            <strong>
+              {loadError === "auth"
+                ? "Sign in to view this startup."
+                : loadError === "error"
+                ? "Couldn't load startup."
+                : "Startup not found"}
+            </strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <Link to="/startups" className="lx-cta">All startups ↗</Link>
+            )}
           </div>
         </div>
       </div>
@@ -177,7 +238,7 @@ export default function StartupDetail() {
       label: "Milestones",
       body: (
         <ul className="dt-milestones">
-          {startup.milestones.map((m: any, i: number) => (
+          {startup.milestones.map((m, i) => (
             <li key={i} className={m.completed ? "is-done" : ""}><b>{m.title}</b>{m.date && <small>{formatDate(m.date)}</small>}</li>
           ))}
         </ul>
@@ -261,7 +322,7 @@ export default function StartupDetail() {
               <div className="dt-team">
                 <span>Team</span>
                 <ul>
-                  {startup.team.map((member: any, index: number) => (
+                  {startup.team.map((member, index) => (
                     <li key={index}>
                       <i aria-hidden="true">{member.name?.split(" ").map((n: string) => n[0]).join("").slice(0, 2) || "?"}</i>
                       <div><b>{member.name}</b><small>{member.role || "Team member"}</small></div>

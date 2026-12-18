@@ -88,7 +88,7 @@ const Startups = () => {
           );
       }
     });
-  }, [startups, searchTerm, fundingFilter, minStage, sortBy, stageThreshold]);
+  }, [startups, searchTerm, fundingFilter, sortBy, stageThreshold]);
 
   const hasActiveFilters =
     searchTerm.trim().length > 0 ||

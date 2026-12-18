@@ -203,6 +203,36 @@ const getTimeAgo = (date: Date): string => {
   return `${Math.floor(diffInDays / 7)}w ago`;
 };
 
+type QuizScoreMap = { [stageId: string]: { score: number; total: number; passed: boolean } };
+
+const getUnlockedStageFromScores = (scores: QuizScoreMap): string => {
+  let stageIndex = 0;
+  while (
+    stageIndex < stages.length - 1 &&
+    Boolean(scores[stages[stageIndex].id]?.passed)
+  ) {
+    stageIndex += 1;
+  }
+  return stages[stageIndex]?.id || 'problem';
+};
+
+const isStageAccessibleFromScores = (stageId: string, scores: QuizScoreMap): boolean => {
+  const stageIndex = stages.findIndex(stage => stage.id === stageId);
+  if (stageIndex === 0) return true;
+  if (stageIndex < 0) return false;
+  const previousStageId = stages[stageIndex - 1]?.id;
+  return Boolean(previousStageId && scores[previousStageId]?.passed);
+};
+
+const readQuizPopupSeenMap = (email?: string): Record<string, boolean> => {
+  if (!email) return {};
+  try {
+    return JSON.parse(localStorage.getItem(`quiz_unlocked_seen_${email}`) || '{}');
+  } catch {
+    return {};
+  }
+};
+
 const VirtualStartupJourney: React.FC = () => {
   const { user } = useUser();
   const [activeStage, setActiveStage] = useState<string>('problem');
@@ -214,7 +244,6 @@ const VirtualStartupJourney: React.FC = () => {
     recentProgress: [],
     topContributors: []
   });
-  type QuizScoreMap = { [stageId: string]: { score: number; total: number; passed: boolean } };
   const [quizScores, setQuizScores] = useState<QuizScoreMap>({});
   const [isProgressing, setIsProgressing] = useState(false);
   const [progressingToStage, setProgressingToStage] = useState<string | null>(null);
@@ -223,37 +252,7 @@ const VirtualStartupJourney: React.FC = () => {
   const [quizUnlockedForStage, setQuizUnlockedForStage] = useState<string | null>(null);
   const [isProgressLoaded, setIsProgressLoaded] = useState(false);
 
-  const getUnlockedStageFromScores = (scores: QuizScoreMap): string => {
-    let stageIndex = 0;
-
-    while (
-      stageIndex < stages.length - 1 &&
-      Boolean(scores[stages[stageIndex].id]?.passed)
-    ) {
-      stageIndex += 1;
-    }
-
-    return stages[stageIndex]?.id || 'problem';
-  };
-
-  const isStageAccessibleFromScores = (stageId: string, scores: QuizScoreMap): boolean => {
-    const stageIndex = stages.findIndex(stage => stage.id === stageId);
-
-    if (stageIndex === 0) return true;
-    if (stageIndex < 0) return false;
-
-    const previousStageId = stages[stageIndex - 1]?.id;
-    return Boolean(previousStageId && scores[previousStageId]?.passed);
-  };
-
-  const getQuizPopupSeenMap = () => {
-    if (!user?.email) return {};
-    try {
-      return JSON.parse(localStorage.getItem(`quiz_unlocked_seen_${user.email}`) || '{}');
-    } catch {
-      return {};
-    }
-  };
+  const getQuizPopupSeenMap = () => readQuizPopupSeenMap(user?.email);
 
   const markQuizPopupSeen = (stageId: string) => {
     if (!user?.email) return;
@@ -318,11 +317,21 @@ const VirtualStartupJourney: React.FC = () => {
       }
       const data = await response.json();
       
+      interface ApiStageNotification {
+        userName: string;
+        userAvatar?: string;
+        stageName: string;
+        stageType: string;
+        completedAt: string;
+        ideaId?: string;
+        ideaTitle?: string;
+      }
+
       // Transform API data to match component interface
       setCommunityStats({
         totalJourneyStarters: data.totalCount || 0,
         activeThisWeek: data.weekCount || 0,
-        recentProgress: (data.recentNotifications || []).map((notif: any) => ({
+        recentProgress: (data.recentNotifications || []).map((notif: ApiStageNotification) => ({
           userName: notif.userName,
           userAvatar: notif.userAvatar,
           stageName: notif.stageName,
@@ -591,12 +600,14 @@ const VirtualStartupJourney: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!user || !currentStage) return;
+    if (!user?.email || !currentStage) return;
 
     const hasNextStage = currentStageIndex < stages.length - 1;
-    const quizUnlocked = isQuizEnabled();
+    const completedChecks = Object.values(userProgress[currentStage.id] || {}).filter(Boolean).length;
+    const totalChecks = currentStage.checks.length;
+    const quizUnlocked = totalChecks > 0 && (completedChecks / totalChecks) * 100 >= 70;
     const quizAlreadyPassed = quizScores[currentStage.id]?.passed === true;
-    const seenMap = getQuizPopupSeenMap();
+    const seenMap = readQuizPopupSeenMap(user.email);
     const popupAlreadySeen = Boolean(seenMap[currentStage.id]);
 
     if (hasNextStage && quizUnlocked && !quizAlreadyPassed && !popupAlreadySeen) {
@@ -608,7 +619,7 @@ const VirtualStartupJourney: React.FC = () => {
     activeStage,
     userProgress,
     quizScores,
-    currentStage?.id,
+    currentStage,
     currentStageIndex
   ]);
 

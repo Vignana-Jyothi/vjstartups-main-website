@@ -4,6 +4,8 @@ const router = express.Router();
 const adminAuth = require('../middlewares/adminAuth');
 const prisma = require('../config/prisma');
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Apply admin auth to all routes in this router
 router.use(adminAuth);
 
@@ -182,6 +184,9 @@ router.get('/users', async (req, res) => {
  */
 router.patch('/users/:id/role', async (req, res) => {
   try {
+    if (!UUID_RE.test(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
     const { role } = req.body;
     const validRoles = ['user', 'admin', 'student', 'wing_member', 'wing_master'];
     
@@ -273,6 +278,9 @@ router.patch('/users/:id/role', async (req, res) => {
  */
 router.delete('/users/:id', async (req, res) => {
   try {
+    if (!UUID_RE.test(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
     if (req.adminUser.id === req.params.id) {
       return res.status(400).json({ success: false, message: 'You cannot delete yourself' });
     }
@@ -353,14 +361,17 @@ router.get('/startups', async (req, res) => {
  */
 router.patch('/startups/:id/stage', async (req, res) => {
   try {
-    const { stage } = req.body;
-    if (!stage || stage < 1 || stage > 9) {
+    if (!UUID_RE.test(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Startup not found' });
+    }
+    const parsedStage = Number(req.body.stage);
+    if (!Number.isInteger(parsedStage) || parsedStage < 1 || parsedStage > 9) {
       return res.status(400).json({ success: false, message: 'Stage must be 1–9' });
     }
 
     const startup = await prisma.startup.update({
       where: { id: req.params.id },
-      data: { trlStage: stage },
+      data: { trlStage: parsedStage },
       select: {
         id: true,
         name: true,

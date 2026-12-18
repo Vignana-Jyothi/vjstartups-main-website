@@ -17,7 +17,7 @@ interface StartupRecommendationCardProps {
   className?: string;
   onBack?: () => void; // Optional callback for back navigation
   onContinue?: () => void; // Optional callback for continue action
-  questionnaireResponses?: any; // Actual questionnaire responses to pass to StartupForm
+  questionnaireResponses?: Record<string, unknown>; // Actual questionnaire responses to pass to StartupForm
 }
 
 const StartupRecommendationCard: React.FC<StartupRecommendationCardProps> = ({

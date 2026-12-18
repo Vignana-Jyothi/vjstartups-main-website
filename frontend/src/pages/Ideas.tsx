@@ -1,5 +1,5 @@
 import { hasUpvoted } from "@/utils/upvotes";
-import { useState, useEffect, type CSSProperties } from "react";
+import { useCallback, useState, useEffect, type CSSProperties } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Search, Plus } from "lucide-react";
 import IdeaCard from "@/components/IdeaCardCompact";
@@ -10,6 +10,31 @@ import axios from "axios";
 import { useUser } from "./UserContext";
 import { API_BASE } from "@/config/api";
 
+interface IdeaListItem {
+  ideaId: string;
+  title: string;
+  description: string;
+  titleImage?: string;
+  stage: number;
+  tags?: string[];
+  upvotes: number;
+  upvotedBy?: Array<string | { userEmail?: string | null }>;
+  likedByUser?: boolean;
+  comments?: unknown[];
+  team?: Array<{ name: string; role: string; email?: string }>;
+  mentor?: string;
+  addedByEmail: string;
+  createdAt: string;
+  relatedProblemId?: string;
+  relatedProblemTitle?: string | null;
+}
+
+interface RelatedProblemSummary {
+  problemId: string;
+  title: string;
+  briefparagraph?: string;
+}
+
 const Ideas = () => {
   const [searchParams] = useSearchParams();
   const problemFilter = searchParams.get("problem");
@@ -18,78 +43,78 @@ const Ideas = () => {
   const [stageFilter, setStageFilter] = useState("");
   const [sortBy, setSortBy] = useState("newest");
   const [showAllTags, setShowAllTags] = useState(false);
-  const [ideas, setIdeas] = useState<any[]>([]);
-  const [relatedProblem, setRelatedProblem] = useState<any>(null);
+  const [ideas, setIdeas] = useState<IdeaListItem[]>([]);
+  const [relatedProblem, setRelatedProblem] = useState<RelatedProblemSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "error" | null>(null);
   const { user } = useUser();
   const navigate = useNavigate();
   
-  // Fetch ideas from backend
-  useEffect(() => {
-    // Ideas are public to read; signing in is only needed to post or upvote.
-    const fetchIdeas = async () => {
-      setLoading(true);
-      try {
-        let endpoint = `${API_BASE}/idea-api/ideas`;
-        
-        // If filtering by problem, use the problem-specific endpoint
-        if (problemFilter) {
-          endpoint = `${API_BASE}/idea-api/ideas/problem/${problemFilter}`;
-        }
-        
-        const res = await axios.get(endpoint);
-        console.log('Ideas fetched:', res.data);
+  const fetchIdeas = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      let endpoint = `${API_BASE}/idea-api/ideas`;
+      
+      // If filtering by problem, use the problem-specific endpoint
+      if (problemFilter) {
+        endpoint = `${API_BASE}/idea-api/ideas/problem/${problemFilter}`;
+      }
+      
+      const res = await axios.get<IdeaListItem[]>(endpoint);
 
-        // Build a map of related problemId -> problem (title) to avoid N+1 fetches
-        const uniqueProblemIds: string[] = Array.from(
-          new Set(
-            (res.data || [])
-              .map((i: any) => i.relatedProblemId)
-              .filter((id: any) => id && id !== 'undefined' && id.trim() !== '')
+      // Build a map of related problemId -> problem (title) to avoid N+1 fetches
+      const uniqueProblemIds: string[] = Array.from(
+        new Set(
+          (res.data || [])
+            .map((i) => i.relatedProblemId)
+            .filter((id): id is string => Boolean(id && id !== 'undefined' && id.trim() !== ''))
+        )
+      );
+
+      let problemMap: Record<string, RelatedProblemSummary | null> = {};
+      if (uniqueProblemIds.length > 0) {
+        const results = await Promise.all(
+          uniqueProblemIds.map((pid) =>
+            axios
+              .get<RelatedProblemSummary>(`${API_BASE}/problem-api/problems/${pid}`)
+              .then((r) => ({ id: pid, data: r.data }))
+              .catch((err) => {
+                console.error(`Failed to fetch problem ${pid}:`, err);
+                return { id: pid, data: null };
+              })
           )
         );
-        console.log('Unique problem IDs:', uniqueProblemIds);
-
-        let problemMap: Record<string, any> = {};
-        if (uniqueProblemIds.length > 0) {
-          const results = await Promise.all(
-            uniqueProblemIds.map((pid) =>
-              axios
-                .get(`${API_BASE}/problem-api/problems/${pid}`)
-                .then((r) => ({ id: pid, data: r.data }))
-                .catch((err) => {
-                  console.error(`Failed to fetch problem ${pid}:`, err);
-                  return { id: pid, data: null };
-                })
-            )
-          );
-          problemMap = results.reduce((acc: Record<string, any>, cur) => {
-            acc[cur.id] = cur.data;
-            return acc;
-          }, {});
-          console.log('Problem map:', problemMap);
-        }
-
-        // Mark which ideas the current user has already liked and attach problem info
-        const updatedIdeas = res.data.map((i: any) => ({
-          ...i,
-          likedByUser: hasUpvoted(i.upvotedBy, user?.email),
-          relatedProblemId: i.relatedProblemId,
-          relatedProblemTitle: i.relatedProblemId && problemMap[i.relatedProblemId]
-            ? problemMap[i.relatedProblemId].title
-            : null,
-        }));
-
-        setIdeas(updatedIdeas);
-      } catch (err) {
-        console.error("Error fetching ideas:", err);
-      } finally {
-        setLoading(false);
+        problemMap = results.reduce<Record<string, RelatedProblemSummary | null>>((acc, cur) => {
+          acc[cur.id] = cur.data;
+          return acc;
+        }, {});
       }
-    };
-    
-    fetchIdeas();
+
+      // Mark which ideas the current user has already liked and attach problem info
+      const updatedIdeas = (res.data || []).map((i) => ({
+        ...i,
+        likedByUser: hasUpvoted(i.upvotedBy, user?.email),
+        relatedProblemId: i.relatedProblemId,
+        relatedProblemTitle: i.relatedProblemId && problemMap[i.relatedProblemId]
+          ? problemMap[i.relatedProblemId]?.title ?? null
+          : null,
+      }));
+
+      setIdeas(updatedIdeas);
+    } catch (err: unknown) {
+      console.error("Error fetching ideas:", err);
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      setLoadError(status === 401 ? "auth" : "error");
+    } finally {
+      setLoading(false);
+    }
   }, [user?.email, problemFilter]);
+
+  // Fetch ideas from backend
+  useEffect(() => {
+    fetchIdeas();
+  }, [fetchIdeas]);
   
   // Fetch problem details if filtering by problem
   useEffect(() => {
@@ -186,13 +211,13 @@ const Ideas = () => {
   };
   
   // Get all tags with counts from ideas
-  const getTagsWithCounts = (ideas: any[]) => {
+  const getTagsWithCounts = (ideas: IdeaListItem[]) => {
     // Count occurrences of each tag
     const tagCounts: Record<string, number> = {};
     ideas.forEach(idea => {
       if (!idea.tags) return;
       
-      idea.tags.forEach((tag: string) => {
+      (idea.tags || []).forEach((tag: string) => {
         tagCounts[tag] = (tagCounts[tag] || 0) + 1;
       });
     });
@@ -208,7 +233,7 @@ const Ideas = () => {
   // Filter and sort ideas
   const filteredIdeas = ideas
     .filter(idea => 
-      idea.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (idea.title || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       (idea.description && idea.description.toLowerCase().includes(searchTerm.toLowerCase()))
     )
     .filter(idea => 
@@ -217,15 +242,15 @@ const Ideas = () => {
     .sort((a, b) => {
       switch (sortBy) {
         case "newest":
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
         case "upvotes":
-          return b.upvotes - a.upvotes;
+          return (b.upvotes || 0) - (a.upvotes || 0);
         case "stage":
           return (b.stage || 1) - (a.stage || 1);
         case "comments":
           return (b.comments?.length || 0) - (a.comments?.length || 0);
         default:
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
       }
     });
   
@@ -318,6 +343,15 @@ const Ideas = () => {
 
         {loading ? (
           <div className="lx-loading">Loading ideas</div>
+        ) : loadError ? (
+          <div className="lx-empty" role="alert">
+            <strong>{loadError === "auth" ? "Sign in to view ideas." : "Couldn't load ideas."}</strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <button className="lx-textbtn" onClick={fetchIdeas}>Try again ↻</button>
+            )}
+          </div>
         ) : filteredIdeas.length === 0 ? (
           <div className="lx-empty">
             <strong>{problemFilter ? "No ideas for this problem yet." : ideas.length ? "No matches." : "No ideas yet."}</strong>

@@ -1,5 +1,5 @@
 import { hasUpvoted } from "@/utils/upvotes";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Search, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import UpvoteButton from "@/components/UpvoteButton";
@@ -21,8 +21,26 @@ interface PaginationInfo {
   hasPrevPage: boolean;
 }
 
+interface ProblemListItem {
+  id?: string;
+  problemId: string;
+  title: string;
+  briefparagraph?: string;
+  description?: string;
+  image?: string;
+  tags?: string[];
+  upvotes: number;
+  upvotedBy?: Array<string | { userEmail?: string | null }>;
+  likedByUser?: boolean;
+  comments?: unknown[];
+  collaborators?: string[];
+  addedByEmail?: string;
+  addedByName?: string;
+  createdAt?: string;
+}
+
 const Problems = () => {
-  const [allProblems, setAllProblems] = useState<any[]>([]); // All problems from server
+  const [allProblems, setAllProblems] = useState<ProblemListItem[]>([]); // All problems from server
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [sortBy, setSortBy] = useState("newest");
@@ -30,6 +48,7 @@ const Problems = () => {
   const [showMyProblems, setShowMyProblems] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<"auth" | "error" | null>(null);
   const { user } = useUser();
   const navigate = useNavigate();
 
@@ -38,30 +57,33 @@ const Problems = () => {
   // Fetch all problems at once
   // Problems are public (every problem page already is); signing in is only needed to post,
   // upvote or comment.
-  const fetchAllProblems = async () => {
+  const fetchAllProblems = useCallback(async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const res = await axios.get(`${API_BASE}/problem-api/problems?limit=1000`);
-      const problemsData = res.data.problems || res.data; // Handle both old and new API response
+      const problemsData: ProblemListItem[] = res.data.problems || res.data || []; // Handle both old and new API response
       
       // Mark which problems the current user has already liked
-      const updatedProblems = problemsData.map((p: any) => ({
+      const updatedProblems = problemsData.map((p) => ({
         ...p,
         likedByUser: hasUpvoted(p.upvotedBy, user?.email)
       }));
       
       setAllProblems(updatedProblems);
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Error fetching problems:", err);
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      setLoadError(status === 401 ? "auth" : "error");
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.email]);
 
   // Initial load
   useEffect(() => {
     fetchAllProblems();
-  }, [user?.email]);
+  }, [fetchAllProblems]);
 
   // Handle scrolling to a specific problem card based on URL hash
   useEffect(() => {
@@ -100,11 +122,11 @@ const Problems = () => {
   }, [allProblems.length]);
 
   // Get all unique tags and tag counts from all problems (not just current page)
-  const getTagsWithCounts = (problems: any[]) => {
+  const getTagsWithCounts = (problems: ProblemListItem[]) => {
     // Count occurrences of each tag
     const tagCounts: Record<string, number> = {};
     problems.forEach(problem => {
-      problem.tags.forEach((tag: string) => {
+      (problem.tags || []).forEach((tag: string) => {
         tagCounts[tag] = (tagCounts[tag] || 0) + 1;
       });
     });
@@ -130,8 +152,8 @@ const Problems = () => {
     // Apply search filter
     if (searchTerm) {
       filtered = filtered.filter(problem =>
-        problem.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        problem.briefparagraph.toLowerCase().includes(searchTerm.toLowerCase())
+        (problem.title || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (problem.briefparagraph || "").toLowerCase().includes(searchTerm.toLowerCase())
       );
     }
 
@@ -144,24 +166,27 @@ const Problems = () => {
 
     // Apply "My Problems" filter
     if (showMyProblems) {
+      const userEmailLower = user?.email?.toLowerCase();
       filtered = filtered.filter(problem =>
-        problem.addedByEmail === user?.email || 
-        (problem.collaborators && problem.collaborators.includes(user?.email))
+        Boolean(userEmailLower) && (
+          problem.addedByEmail?.toLowerCase() === userEmailLower ||
+          Boolean(problem.collaborators?.some((c: string) => c?.toLowerCase() === userEmailLower))
+        )
       );
     }
 
     // Apply sorting. Placeholder submissions ("dsa", one-word tests) still appear, but after
     // the real problems, so the page never opens on a junk card.
-    const sorted = filtered.sort((a, b) => {
+    const sorted = [...filtered].sort((a, b) => {
       const readable = Number(isReadableTitle(b.title || "")) - Number(isReadableTitle(a.title || ""));
       if (readable !== 0) return readable;
       switch (sortBy) {
         case "upvotes":
-          return b.upvotes - a.upvotes;
+          return (b.upvotes || 0) - (a.upvotes || 0);
         case "newest":
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          return (new Date(b.createdAt || 0).getTime() || 0) - (new Date(a.createdAt || 0).getTime() || 0);
         case "comments":
-          return b.comments.length - a.comments.length;
+          return (b.comments?.length ?? 0) - (a.comments?.length ?? 0);
         default:
           return 0;
       }
@@ -435,13 +460,26 @@ const handleUpvote = async (problemId: string) => {
 
         {isLoading && <div className="lx-loading">Loading problems</div>}
 
-        {!isLoading && filteredProblems.length === 0 && (
+        {!isLoading && loadError && (
+          <div className="lx-empty" role="alert">
+            <strong>{loadError === "auth" ? "Sign in to view problems." : "Couldn't load problems."}</strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <button className="lx-textbtn" onClick={fetchAllProblems}>Try again ↻</button>
+            )}
+          </div>
+        )}
+
+        {!isLoading && !loadError && filteredProblems.length === 0 && (
             <div className="lx-empty">
               <strong>{allProblems.length ? "No matches." : "No problems yet."}</strong>
               {allProblems.length ? (
                 <button className="lx-textbtn" onClick={clearFilters}>Clear filters</button>
               ) : (
-                <Link to="/submit-problem" className="lx-textbtn">Be the first to submit one ↗</Link>
+                <Link to={user ? "/submit-problem" : "/login"} className="lx-textbtn">
+                  {user ? "Be the first to submit one ↗" : "Sign in to submit the first problem ↗"}
+                </Link>
               )}
             </div>
         )}

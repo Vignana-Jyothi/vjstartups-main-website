@@ -23,7 +23,8 @@ export async function upvoteStartup(id: string): Promise<number> {
 }
 
 export async function deleteStartup(id: string, sessionToken?: string): Promise<void> {
-  await axios.delete(`${API_BASE}/startup-api/${id}`, {
-    headers: { Authorization: `Bearer ${sessionToken}` },
-  });
+  await axios.delete(
+    `${API_BASE}/startup-api/${id}`,
+    sessionToken ? { headers: { Authorization: `Bearer ${sessionToken}` } } : undefined
+  );
 }

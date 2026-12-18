@@ -136,8 +136,10 @@ const enrichAvatarWithUserPicture = async (notifications) => {
 // Get recent stage notifications with pagination
 router.get('/stage-notifications', async (req, res) => {
   try {
-    const limit = parseInt(req.query.limit) || 20;
-    const skip = parseInt(req.query.skip) || 0;
+    const rawLimit = Number.parseInt(req.query.limit, 10);
+    const rawSkip = Number.parseInt(req.query.skip, 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 20;
+    const skip = Number.isFinite(rawSkip) ? Math.max(rawSkip, 0) : 0;
     const userEmail = req.query.userEmail;
 
     const where = {};
@@ -388,6 +390,20 @@ router.post('/stage-notifications', actingUser({ email: ['userEmail'], name: ['u
       }
     }
 
+    // StageNotification.ideaId is a non-null foreign key to Idea. If the user hasn't linked or posted an idea yet, skip DB insert cleanly rather than throwing a 500 error.
+    if (!resolvedIdeaId) {
+      return res.status(200).json({
+        skipped: true,
+        reason: 'No linked idea available for stage notification'
+      });
+    }
+
+    const prevStageNum = Number.parseInt(previousStage, 10);
+    const newStageNum = Number.parseInt(newStage, 10);
+    if (!Number.isFinite(prevStageNum) || !Number.isFinite(newStageNum) || !stageName) {
+      return res.status(400).json({ message: 'previousStage, newStage, and stageName are required' });
+    }
+
     // Set expiry date (30 days from now)
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 30);
@@ -411,23 +427,23 @@ router.post('/stage-notifications', actingUser({ email: ['userEmail'], name: ['u
     });
 
     // Create notification
+    const validStageTypes = ['PROBLEM', 'IDEA', 'STARTUP'];
+    const normalizedStageType = validStageTypes.includes(String(stageType || 'idea').toUpperCase())
+      ? String(stageType || 'idea').toUpperCase()
+      : 'IDEA';
+
     const notificationData = {
       userEmail,
       userName,
       userAvatar: resolvedUserAvatar || '',
-      previousStage,
-      newStage,
-      stageName,
-      stageType: (stageType || 'idea').toUpperCase(), // Convert to enum format
-      expiresAt
+      previousStage: prevStageNum,
+      newStage: newStageNum,
+      stageName: String(stageName),
+      stageType: normalizedStageType, // Convert to enum format
+      expiresAt,
+      ideaId: resolvedIdeaId,
+      ideaTitle: resolvedIdeaTitle || 'Untitled Idea'
     };
-
-    if (resolvedIdeaId) {
-      notificationData.ideaId = resolvedIdeaId;
-    }
-    if (resolvedIdeaTitle) {
-      notificationData.ideaTitle = resolvedIdeaTitle;
-    }
 
     const notification = await prisma.stageNotification.create({
       data: notificationData
@@ -449,7 +465,8 @@ router.post('/stage-notifications', actingUser({ email: ['userEmail'], name: ['u
 // Delete old notifications (cleanup endpoint)
 router.delete('/stage-notifications/cleanup', adminAuth, async (req, res) => {
   try {
-    const daysOld = parseInt(req.query.days) || 30;
+    const rawDays = Number.parseInt(req.query.days, 10);
+    const daysOld = Number.isFinite(rawDays) ? Math.min(Math.max(rawDays, 1), 3650) : 30;
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - daysOld);
 

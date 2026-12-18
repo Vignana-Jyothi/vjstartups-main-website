@@ -38,9 +38,12 @@ function MemberAvatar({ member, isOpen }: { member: SheetTeamMember; isOpen: boo
 export function TeamMemberCard({ member, variant = "core" }: TeamMemberCardProps) {
   const isOpen = OPEN_ROLE.test(member.name.trim());
   const meta = [member.branch, member.year].filter(Boolean).join(" / ");
+  const safeHref = (raw?: string) => (raw && /^https?:\/\//i.test(raw.trim()) ? raw.trim() : null);
+  const linkedinHref = safeHref(member.linkedinUrl);
+  const instagramHref = safeHref(member.instagramUrl);
   const links = [
-    member.linkedinUrl && { href: member.linkedinUrl, label: "LinkedIn", aria: `LinkedIn profile of ${member.name}` },
-    member.instagramUrl && { href: member.instagramUrl, label: "Instagram", aria: `Instagram profile of ${member.name}` },
+    linkedinHref && { href: linkedinHref, label: "LinkedIn", aria: `LinkedIn profile of ${member.name}` },
+    instagramHref && { href: instagramHref, label: "Instagram", aria: `Instagram profile of ${member.name}` },
   ].filter(Boolean) as { href: string; label: string; aria: string }[];
 
   return (

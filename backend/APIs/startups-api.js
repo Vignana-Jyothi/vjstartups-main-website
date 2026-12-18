@@ -57,6 +57,31 @@ const toClientShape = (startup) => {
     });
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseJsonArray(raw) {
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw;
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function parseOptionalInt(raw) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    const parsed = parseInt(String(raw), 10);
+    return Number.isNaN(parsed) ? null : parsed;
+}
+
+function parseMilestoneDate(raw) {
+    if (!raw) return null;
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
 const STARTUP_INCLUDE = {
     creator: { select: { firstName: true, lastName: true, displayName: true, email: true } },
     teamMembers: true,
@@ -107,6 +132,9 @@ router.get('/', async (req, res) => {
 router.get('/user/:userId', async (req, res) => {
     try {
         const param = req.params.userId;
+        if (!param.includes('@') && !UUID_RE.test(param)) {
+            return res.json([]);
+        }
         const user = await prisma.user.findFirst({
             where: param.includes('@') ? { email: param.toLowerCase() } : { id: param }
         });
@@ -131,6 +159,9 @@ router.get('/user/:userId', async (req, res) => {
 router.get('/stage/:stage', async (req, res) => {
     try {
         const stage = parseInt(req.params.stage, 10);
+        if (Number.isNaN(stage)) {
+            return res.status(400).json({ message: 'Invalid stage' });
+        }
         const startups = await prisma.startup.findMany({
             where: { trlStage: stage, deletedAt: null },
             include: { creator: { select: { firstName: true, lastName: true, displayName: true, email: true } } },
@@ -147,6 +178,9 @@ router.get('/stage/:stage', async (req, res) => {
 // GET startup by ID
 router.get('/:id', async (req, res) => {
     try {
+        if (!UUID_RE.test(req.params.id)) {
+            return res.status(404).json({ message: 'Startup not found' });
+        }
         const startup = await prisma.startup.findUnique({
             where: { id: req.params.id },
             include: STARTUP_INCLUDE
@@ -217,11 +251,11 @@ router.post('/', userAuth, upload.fields([
         } = req.body;
 
         // Parse array fields from JSON strings
-        const parsedKeyFeatures = keyFeatures ? JSON.parse(keyFeatures) : [];
-        const parsedTechnologyStack = technologyStack ? JSON.parse(technologyStack) : [];
-        const parsedSupportPrograms = supportPrograms ? JSON.parse(supportPrograms) : [];
-        const parsedMilestones = milestones ? JSON.parse(milestones) : [];
-        const parsedTeam = team ? JSON.parse(team) : [];
+        const parsedKeyFeatures = parseJsonArray(keyFeatures);
+        const parsedTechnologyStack = parseJsonArray(technologyStack);
+        const parsedSupportPrograms = parseJsonArray(supportPrograms);
+        const parsedMilestones = parseJsonArray(milestones);
+        const parsedTeam = parseJsonArray(team);
 
         // Files go to Cloudinary (see middlewares/upload.js); the startup stores their URLs.
         const stored = await storeUploads(req.files, 'startups');
@@ -242,7 +276,7 @@ router.post('/', userAuth, upload.fields([
                     tagline,
                     description,
                     foundersText: founders || '',
-                    trlStage: parseInt(stage),
+                    trlStage: parseOptionalInt(stage) ?? 1,
                     fundingStatus: fundingStatus ? fundingStatus.toUpperCase().replace('-', '_') : '',
                     financialNotes,
                     customers,
@@ -257,7 +291,7 @@ router.post('/', userAuth, upload.fields([
                     marketSize,
                     annualGrowthRate,
                     targetUsers,
-                    teamSize: teamSize ? parseInt(teamSize) : 1,
+                    teamSize: parseOptionalInt(teamSize) ?? 1,
                     pitchDeckUrl,
                     onePagerUrl,
                     problemStatement,
@@ -288,8 +322,8 @@ router.post('/', userAuth, upload.fields([
                         startupId: startup.id,
                         title: milestone.title,
                         type: 'manual',
-                        achievedAt: milestone.completed ? new Date(milestone.date) : null,
-                        description: milestone.completed ? '' : `Target date: ${milestone.date}`,
+                        achievedAt: milestone.completed ? parseMilestoneDate(milestone.date) : null,
+                        description: milestone.completed ? '' : (milestone.date ? `Target date: ${milestone.date}` : ''),
                         createdById: req.user.id,
                     }))
                 });
@@ -369,6 +403,9 @@ router.put('/:id', userAuth, upload.fields([
     { name: 'onePager', maxCount: 1 }
 ]), async (req, res) => {
     try {
+        if (!UUID_RE.test(req.params.id)) {
+            return res.status(404).json({ message: 'Startup not found' });
+        }
         const startup = await prisma.startup.findUnique({
             where: { id: req.params.id },
             include: { creator: true }
@@ -416,8 +453,14 @@ router.put('/:id', userAuth, upload.fields([
             ].filter(Boolean).join('\n');
         }
 
-        if (req.body.stage !== undefined) updateData.trlStage = parseInt(req.body.stage);
-        if (req.body.teamSize !== undefined) updateData.teamSize = parseInt(req.body.teamSize);
+        if (req.body.stage !== undefined) {
+            const parsedStage = parseOptionalInt(req.body.stage);
+            if (parsedStage !== null) updateData.trlStage = parsedStage;
+        }
+        if (req.body.teamSize !== undefined) {
+            const parsedTeamSize = parseOptionalInt(req.body.teamSize);
+            if (parsedTeamSize !== null) updateData.teamSize = parsedTeamSize;
+        }
 
         if (req.body.fundingStatus) {
             updateData.fundingStatus = req.body.fundingStatus.toUpperCase().replace('-', '_');
@@ -426,8 +469,8 @@ router.put('/:id', userAuth, upload.fields([
             updateData.incorporationStatus = req.body.incorporationStatus.toUpperCase().replace('-', '_');
         }
 
-        if (req.body.keyFeatures) updateData.keyFeatures = JSON.parse(req.body.keyFeatures);
-        if (req.body.technologyStack) updateData.technologyStack = JSON.parse(req.body.technologyStack);
+        if (req.body.keyFeatures) updateData.keyFeatures = parseJsonArray(req.body.keyFeatures);
+        if (req.body.technologyStack) updateData.technologyStack = parseJsonArray(req.body.technologyStack);
 
         const stored = await storeUploads(req.files, 'startups');
         if (stored.coverImage) updateData.coverImage = stored.coverImage;
@@ -442,7 +485,7 @@ router.put('/:id', userAuth, upload.fields([
             });
 
             if (req.body.team) {
-                const parsedTeam = JSON.parse(req.body.team);
+                const parsedTeam = parseJsonArray(req.body.team);
                 await tx.startupTeamMember.deleteMany({ where: { startupId: req.params.id } });
                 if (parsedTeam.length > 0) {
                     await tx.startupTeamMember.createMany({
@@ -458,7 +501,7 @@ router.put('/:id', userAuth, upload.fields([
             }
 
             if (req.body.milestones) {
-                const parsedMilestones = JSON.parse(req.body.milestones);
+                const parsedMilestones = parseJsonArray(req.body.milestones);
                 await tx.milestone.deleteMany({ where: { startupId: req.params.id } });
                 if (parsedMilestones.length > 0) {
                     await tx.milestone.createMany({
@@ -466,8 +509,8 @@ router.put('/:id', userAuth, upload.fields([
                             startupId: req.params.id,
                             title: milestone.title,
                             type: 'manual',
-                            achievedAt: milestone.completed ? new Date(milestone.date) : null,
-                            description: milestone.completed ? '' : `Target date: ${milestone.date}`,
+                            achievedAt: milestone.completed ? parseMilestoneDate(milestone.date) : null,
+                            description: milestone.completed ? '' : (milestone.date ? `Target date: ${milestone.date}` : ''),
                             createdById: req.user.id,
                         }))
                     });
@@ -475,7 +518,7 @@ router.put('/:id', userAuth, upload.fields([
             }
 
             if (req.body.supportPrograms) {
-                const parsedPrograms = JSON.parse(req.body.supportPrograms);
+                const parsedPrograms = parseJsonArray(req.body.supportPrograms);
                 await tx.startupSupportProgram.deleteMany({ where: { startupId: req.params.id } });
                 if (parsedPrograms.length > 0) {
                     await tx.startupSupportProgram.createMany({
@@ -504,6 +547,9 @@ router.put('/:id', userAuth, upload.fields([
 // DELETE startup
 router.delete('/:id', userAuth, async (req, res) => {
     try {
+        if (!UUID_RE.test(req.params.id)) {
+            return res.status(404).json({ message: 'Startup not found' });
+        }
         const startup = await prisma.startup.findUnique({
             where: { id: req.params.id },
             include: { creator: true }
@@ -540,6 +586,9 @@ router.delete('/:id', userAuth, async (req, res) => {
 // POST upvote startup
 router.post('/:id/upvote', actingUser(), async (req, res) => {
     try {
+        if (!UUID_RE.test(req.params.id)) {
+            return res.status(404).json({ message: 'Startup not found' });
+        }
         const startup = await prisma.startup.update({
             where: { id: req.params.id },
             data: {
@@ -562,6 +611,9 @@ router.post('/:id/upvote', actingUser(), async (req, res) => {
 router.get('/:id/download/:docType', async (req, res) => {
     try {
         const { id, docType } = req.params;
+        if (!UUID_RE.test(id)) {
+            return res.status(404).json({ message: 'Startup not found' });
+        }
         const startup = await prisma.startup.findUnique({
             where: { id },
             select: {

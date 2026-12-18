@@ -62,13 +62,16 @@ router.post("/problem", upload.single("image"), actingUser({ email: ["addedByEma
       imageUrl = result.secure_url;
     }
 
-    // Generate unique problemId by finding the maximum existing ID
-    const maxProblem = await prisma.problem.findFirst({
-      orderBy: { problemId: 'desc' },
+    // Generate unique problemId using numeric max across existing problems
+    // (problemId is stored as String, so lexicographic orderBy 'desc' breaks once >= 10)
+    const existingProblems = await prisma.problem.findMany({
       select: { problemId: true }
     });
-    
-    const nextId = maxProblem ? (parseInt(maxProblem.problemId) + 1) : 1;
+    const maxNumericId = existingProblems.reduce((max, p) => {
+      const parsed = parseInt(p.problemId, 10);
+      return !Number.isNaN(parsed) && parsed > max ? parsed : max;
+    }, 0);
+    const nextId = maxNumericId + 1;
 
     // Ensure tags is always an array
     const formattedTags = tags ? (Array.isArray(tags) ? tags : [tags]) : [];
@@ -680,8 +683,9 @@ router.delete("/problems/:problemId", userAuth, async (req, res) => {
     }
 
     // Check if the requesting session is the owner or a collaborator
-    const isOwner = problem.addedByEmail === req.user.email;
-    const isCollaborator = problem.collaborators.some(c => c.email === req.user.email);
+    const userEmailLower = req.user.email.toLowerCase();
+    const isOwner = problem.addedByEmail?.toLowerCase() === userEmailLower;
+    const isCollaborator = problem.collaborators.some(c => c.email?.toLowerCase() === userEmailLower);
     
     if (!isOwner && !isCollaborator) {
       return res.status(403).json({ message: "You are not allowed to delete this problem" });
@@ -719,8 +723,9 @@ router.put("/problems/:id", userAuth, upload.single("image"), async (req, res) =
     }
 
     // Check if the requesting session is the owner or a collaborator
-    const isOwner = problem.addedByEmail === req.user.email;
-    const isCollaborator = problem.collaborators.some(c => c.email === req.user.email);
+    const userEmailLower = req.user.email.toLowerCase();
+    const isOwner = problem.addedByEmail?.toLowerCase() === userEmailLower;
+    const isCollaborator = problem.collaborators.some(c => c.email?.toLowerCase() === userEmailLower);
 
     if (!isOwner && !isCollaborator) {
       return res.status(403).json({ message: "You are not allowed to edit this problem" });
@@ -745,18 +750,24 @@ router.put("/problems/:id", userAuth, upload.single("image"), async (req, res) =
 
     // Update in transaction
     await prisma.$transaction(async (tx) => {
-      // Update problem fields
+      // Update problem fields (allow clearing optional fields with empty strings)
+      const parsedTags = req.body.tags !== undefined
+        ? (Array.isArray(req.body.tags)
+            ? req.body.tags.map((t) => String(t).trim()).filter(Boolean)
+            : String(req.body.tags).split(",").map((t) => t.trim()).filter(Boolean))
+        : problem.tags;
+
       const updateData = {
-        title: req.body.title || problem.title,
-        briefparagraph: req.body.briefparagraph || problem.briefparagraph,
-        description: req.body.description || problem.description,
-        marketSize: req.body.marketSize || problem.marketSize,
-        existingSolutions: req.body.existingSolutions || problem.existingSolutions,
-        currentGaps: req.body.currentGaps || problem.currentGaps,
-        targetCustomers: req.body.targetCustomers || problem.targetCustomers,
-        background: req.body.background || problem.background,
-        scalability: req.body.scalability || problem.scalability,
-        tags: req.body.tags ? (Array.isArray(req.body.tags) ? req.body.tags : [req.body.tags]) : problem.tags,
+        title: req.body.title !== undefined && String(req.body.title).trim() ? req.body.title : problem.title,
+        briefparagraph: req.body.briefparagraph !== undefined && String(req.body.briefparagraph).trim() ? req.body.briefparagraph : problem.briefparagraph,
+        description: req.body.description !== undefined && String(req.body.description).trim() ? req.body.description : problem.description,
+        marketSize: req.body.marketSize !== undefined ? req.body.marketSize : problem.marketSize,
+        existingSolutions: req.body.existingSolutions !== undefined ? req.body.existingSolutions : problem.existingSolutions,
+        currentGaps: req.body.currentGaps !== undefined ? req.body.currentGaps : problem.currentGaps,
+        targetCustomers: req.body.targetCustomers !== undefined ? req.body.targetCustomers : problem.targetCustomers,
+        background: req.body.background !== undefined ? req.body.background : problem.background,
+        scalability: req.body.scalability !== undefined ? req.body.scalability : problem.scalability,
+        tags: parsedTags,
         image: imageUrl
       };
 

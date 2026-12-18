@@ -185,9 +185,10 @@ router.get('/ideas/:ideaId', optionalUser, async (req, res) => {
     }
     
     // Apply access control filtering
-    const isOwner = userEmail && idea.addedByEmail === userEmail;
-    const isTeamMember = userEmail && idea.teamMembers.some(m => m.email === userEmail);
-    const isCollaborator = userEmail && idea.collaborators.some(c => c.email === userEmail);
+    const userEmailLower = userEmail ? String(userEmail).toLowerCase() : null;
+    const isOwner = Boolean(userEmailLower && idea.addedByEmail?.toLowerCase() === userEmailLower);
+    const isTeamMember = Boolean(userEmailLower && idea.teamMembers.some(m => m.email?.toLowerCase() === userEmailLower));
+    const isCollaborator = Boolean(userEmailLower && idea.collaborators.some(c => c.email?.toLowerCase() === userEmailLower));
     const hasAccess = isOwner || isTeamMember || isCollaborator;
     
     if (!hasAccess) {
@@ -417,7 +418,7 @@ router.put('/idea/:ideaId', userAuth, upload.array('teamImages'), async (req, re
     }
 
     // Check if the requesting session belongs to the creator of the idea
-    if (idea.addedByEmail !== req.user.email) {
+    if (idea.addedByEmail?.toLowerCase() !== req.user.email.toLowerCase()) {
       return res.status(403).json({ message: "Unauthorized to update this idea" });
     }
 
@@ -600,7 +601,7 @@ router.delete('/idea/:ideaId', userAuth, async (req, res) => {
     }
 
     // Check if the requesting session belongs to the creator of the idea
-    if (idea.addedByEmail !== req.user.email) {
+    if (idea.addedByEmail?.toLowerCase() !== req.user.email.toLowerCase()) {
       return res.status(403).json({ message: "Unauthorized to delete this idea" });
     }
 
@@ -774,6 +775,13 @@ router.post('/ideas/:ideaId/comments', actingUser({ email: ['email'], name: ['au
         author,
         content,
         email
+      },
+      include: {
+        likes: true,
+        replies: {
+          include: { likes: true },
+          orderBy: { createdAt: 'asc' }
+        }
       }
     });
     
@@ -784,10 +792,11 @@ router.post('/ideas/:ideaId/comments', actingUser({ email: ['email'], name: ['au
   }
 });
 
-// Like a comment (toggle)
+// Like a comment or reply (toggle)
 router.post('/ideas/:ideaId/comments/:commentId/like', actingUser({ email: ['email'] }), async (req, res) => {
   try {
-    const { email } = req.body;
+    const { email, replyId } = req.body;
+    const normalizedEmail = String(email || '').trim().toLowerCase();
     
     const idea = await prisma.idea.findUnique({
       where: { ideaId: req.params.ideaId }
@@ -797,38 +806,76 @@ router.post('/ideas/:ideaId/comments/:commentId/like', actingUser({ email: ['ema
       return res.status(404).json({ message: "Idea not found" });
     }
     
-    const comment = await prisma.ideaComment.findUnique({
-      where: { commentId: req.params.commentId },
+    const comment = await prisma.ideaComment.findFirst({
+      where: {
+        ideaId: idea.id,
+        OR: [{ commentId: req.params.commentId }, { id: req.params.commentId }]
+      },
       include: { likes: true }
     });
     
     if (!comment) {
       return res.status(404).json({ message: "Comment not found" });
     }
-    
-    // Check if user already liked
-    const existingLike = await prisma.ideaCommentLike.findUnique({
-      where: {
-        commentId_userEmail: {
+
+    if (replyId) {
+      const reply = await prisma.ideaCommentReply.findFirst({
+        where: {
           commentId: comment.id,
-          userEmail: email
+          OR: [{ replyId }, { id: replyId }]
         }
+      });
+
+      if (!reply) {
+        return res.status(404).json({ message: "Reply not found" });
       }
-    });
-    
-    if (existingLike) {
-      // Remove like
-      await prisma.ideaCommentLike.delete({
-        where: { id: existingLike.id }
-      });
-    } else {
-      // Add like
-      await prisma.ideaCommentLike.create({
-        data: {
-          commentId: comment.id,
-          userEmail: email
+
+      const existingReplyLike = await prisma.ideaReplyLike.findUnique({
+        where: {
+          replyId_userEmail: {
+            replyId: reply.id,
+            userEmail: normalizedEmail
+          }
         }
       });
+
+      if (existingReplyLike) {
+        await prisma.ideaReplyLike.delete({
+          where: { id: existingReplyLike.id }
+        });
+      } else {
+        await prisma.ideaReplyLike.create({
+          data: {
+            replyId: reply.id,
+            userEmail: normalizedEmail
+          }
+        });
+      }
+    } else {
+      // Check if user already liked
+      const existingLike = await prisma.ideaCommentLike.findUnique({
+        where: {
+          commentId_userEmail: {
+            commentId: comment.id,
+            userEmail: normalizedEmail
+          }
+        }
+      });
+      
+      if (existingLike) {
+        // Remove like
+        await prisma.ideaCommentLike.delete({
+          where: { id: existingLike.id }
+        });
+      } else {
+        // Add like
+        await prisma.ideaCommentLike.create({
+          data: {
+            commentId: comment.id,
+            userEmail: normalizedEmail
+          }
+        });
+      }
     }
     
     // Fetch updated comment
@@ -839,7 +886,8 @@ router.post('/ideas/:ideaId/comments/:commentId/like', actingUser({ email: ['ema
         replies: {
           include: {
             likes: true
-          }
+          },
+          orderBy: { createdAt: 'asc' }
         }
       }
     });
@@ -864,8 +912,11 @@ router.post('/ideas/:ideaId/comments/:commentId/replies', actingUser({ email: ['
       return res.status(404).json({ message: "Idea not found" });
     }
     
-    const comment = await prisma.ideaComment.findUnique({
-      where: { commentId: req.params.commentId }
+    const comment = await prisma.ideaComment.findFirst({
+      where: {
+        ideaId: idea.id,
+        OR: [{ commentId: req.params.commentId }, { id: req.params.commentId }]
+      }
     });
     
     if (!comment) {

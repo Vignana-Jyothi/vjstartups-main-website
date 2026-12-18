@@ -96,15 +96,15 @@ const SubmitProblem: React.FC = () => {
   const validateCollaborators = (collaboratorsText: string) => {
     if (!collaboratorsText.trim()) {
       setCollaboratorErrors([]);
-      return [];
+      return { validEmails: [] as string[], invalidEmails: [] as string[] };
     }
 
     const emails = collaboratorsText.split(",").map(email => email.trim()).filter(email => email);
-    const invalidEmails = emails.filter(email => !email.endsWith('@vnrvjiet.in'));
-    const validEmails = emails.filter(email => email.endsWith('@vnrvjiet.in'));
+    const invalidEmails = emails.filter(email => !email.toLowerCase().endsWith('@vnrvjiet.in'));
+    const validEmails = emails.filter(email => email.toLowerCase().endsWith('@vnrvjiet.in'));
     
     setCollaboratorErrors(invalidEmails);
-    return validEmails;
+    return { validEmails, invalidEmails };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -139,11 +139,11 @@ const SubmitProblem: React.FC = () => {
       return;
     }
 
-    const validCollaborators = validateCollaborators(formData.collaborators);
-    if (collaboratorErrors.length > 0) {
+    const { validEmails: validCollaborators, invalidEmails } = validateCollaborators(formData.collaborators);
+    if (invalidEmails.length > 0) {
       toast({
         title: "Invalid collaborators",
-        description: `Only @vnrvjiet.in emails are allowed: ${collaboratorErrors.join(", ")}`,
+        description: `Only @vnrvjiet.in emails are allowed: ${invalidEmails.join(", ")}`,
         variant: "destructive",
       });
       setIsSubmitting(false);

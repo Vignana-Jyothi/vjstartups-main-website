@@ -15,6 +15,7 @@ interface LeaderboardEntry {
 
 const getTimeAgo = (dateString: string): string => {
   const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "Recently";
   const now = new Date();
   const diffMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
 
@@ -35,34 +36,48 @@ const initials = (name: string) =>
 const Leaderboard = () => {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "error" | null>(null);
+
+  const fetchLeaderboard = async () => {
+    try {
+      const response = await fetch(`${API_BASE}/leaderboard-api/members`);
+      if (response.status === 401) {
+        setLoadError("auth");
+        return;
+      }
+      if (!response.ok) {
+        throw new Error('Failed to fetch leaderboard');
+      }
+
+      const data = await response.json();
+      interface ApiLeaderboardMember {
+        id: string;
+        name: string;
+        avatar?: string | null;
+        updatedAt?: string | null;
+        reputationScore?: number;
+      }
+      const mappedEntries: LeaderboardEntry[] = (data.members || []).map((member: ApiLeaderboardMember, index: number) => ({
+        rank: index + 1,
+        id: member.id,
+        name: member.name,
+        avatar: member.avatar || undefined,
+        lastActivityAt: member.updatedAt || new Date().toISOString(),
+        reputationScore: member.reputationScore
+      }));
+      setEntries(mappedEntries);
+      setLoadError(null);
+    } catch (error) {
+      console.error('Error loading leaderboard:', error);
+      setLoadError("error");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     // Read through the site's backend, which fetches the VJOS leaderboard server-to-server (the
     // browser can't read VJOS directly) and returns only members who have earned points.
-    const fetchLeaderboard = async () => {
-      try {
-        const response = await fetch(`${API_BASE}/leaderboard-api/members`);
-        if (!response.ok) {
-          throw new Error('Failed to fetch leaderboard');
-        }
-
-        const data = await response.json();
-        const mappedEntries: LeaderboardEntry[] = (data.members || []).map((member: any, index: number) => ({
-          rank: index + 1,
-          id: member.id,
-          name: member.name,
-          avatar: member.avatar || undefined,
-          lastActivityAt: member.updatedAt || new Date().toISOString(),
-          reputationScore: member.reputationScore
-        }));
-        setEntries(mappedEntries);
-      } catch (error) {
-        console.error('Error loading leaderboard:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
     fetchLeaderboard();
     const interval = setInterval(fetchLeaderboard, 30000); // 30 second poll for frontend feel
     return () => clearInterval(interval);
@@ -88,6 +103,15 @@ const Leaderboard = () => {
       <section className="lx-section">
         {loading ? (
           <div className="lx-loading">Loading leaderboard</div>
+        ) : loadError ? (
+          <div className="lx-empty" role="alert">
+            <strong>{loadError === "auth" ? "Sign in to view the leaderboard." : "Couldn't load leaderboard."}</strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <button className="lx-textbtn" onClick={fetchLeaderboard}>Try again ↻</button>
+            )}
+          </div>
         ) : entries.length === 0 ? (
           <div className="lx-empty">
             <strong>No one ranked yet.</strong>

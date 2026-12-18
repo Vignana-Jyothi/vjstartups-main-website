@@ -18,10 +18,11 @@ interface ChangeItem {
   ideaTitle?: string;
 }
 
-const getTimeAgo = (dateString: string): string => {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
+  const getTimeAgo = (dateString: string): string => {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return "";
+    const now = new Date();
+    const diffInMinutes = Math.floor((now.getTime() - date.getTime()) / (1000 * 60));
 
   if (diffInMinutes < 60) {
     return `${Math.max(diffInMinutes, 1)}m ago`;
@@ -43,50 +44,59 @@ const getTimeAgo = (dateString: string): string => {
 const AllChanges = () => {
   const [changes, setChanges] = useState<ChangeItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "error" | null>(null);
 
-  useEffect(() => {
-    const fetchAllChanges = async () => {
-      try {
-        const pageSize = 100;
-        let skip = 0;
-        let hasMore = true;
-        const allChanges: ChangeItem[] = [];
+  const fetchAllChanges = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const pageSize = 100;
+      let skip = 0;
+      let hasMore = true;
+      const allChanges: ChangeItem[] = [];
 
-        while (hasMore) {
-          const response = await fetch(
-            `${API_BASE}/notification-api/stage-notifications?limit=${pageSize}&skip=${skip}`
-          );
+      while (hasMore) {
+        const response = await fetch(
+          `${API_BASE}/notification-api/stage-notifications?limit=${pageSize}&skip=${skip}`
+        );
 
-          if (!response.ok) {
-            throw new Error("Failed to fetch changes");
-          }
-
-          const data = await response.json();
-          const pageData = data.notifications || [];
-
-          allChanges.push(...pageData);
-          hasMore = Boolean(data.hasMore);
-          skip += pageData.length;
-
-          if (pageData.length === 0) {
-            hasMore = false;
-          }
+        if (response.status === 401) {
+          setLoadError("auth");
+          return;
+        }
+        if (!response.ok) {
+          throw new Error("Failed to fetch changes");
         }
 
-        setChanges(allChanges);
-      } catch (error) {
-        console.error("Error fetching all changes:", error);
-      } finally {
-        setLoading(false);
-      }
-    };
+        const data = await response.json();
+        const pageData = data.notifications || [];
 
+        allChanges.push(...pageData);
+        hasMore = Boolean(data.hasMore);
+        skip += pageData.length;
+
+        if (pageData.length === 0) {
+          hasMore = false;
+        }
+      }
+
+      setChanges(allChanges);
+    } catch (error) {
+      console.error("Error fetching all changes:", error);
+      setLoadError("error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchAllChanges();
   }, []);
 
   const TIER: Record<ChangeItem["stageType"], string> = { problem: "var(--pink)", idea: "var(--lime)", startup: "var(--violet)" };
   const dayLabel = (iso: string) => {
     const d = new Date(iso);
+    if (isNaN(d.getTime())) return "Recent";
     const today = new Date();
     const yesterday = new Date(today.getTime() - 86400000);
     if (d.toDateString() === today.toDateString()) return "Today";
@@ -118,6 +128,15 @@ const AllChanges = () => {
       <section className="lx-section">
         {loading ? (
           <div className="lx-loading">Loading the activity log</div>
+        ) : loadError ? (
+          <div className="lx-empty" role="alert">
+            <strong>{loadError === "auth" ? "Sign in to view activity." : "Couldn't load the activity log."}</strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <button className="lx-textbtn" onClick={fetchAllChanges}>Try again ↻</button>
+            )}
+          </div>
         ) : changes.length === 0 ? (
           <div className="lx-empty">
             <strong>No stage unlocks yet</strong>

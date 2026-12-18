@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { API_BASE } from "@/config/api";
+import { notifyUnauthorized } from "@/lib/apiAuth";
 import builtInJson from "./builtInContent.json";
 import type { StartupProgram } from "./startupPrograms";
 
@@ -55,8 +56,10 @@ export const builtInContent = builtInJson as unknown as SiteContent;
 
 const STORAGE_KEY = "vj-site-content";
 
-const isContent = (v: any): v is SiteContent =>
-  !!v && Array.isArray(v.programs) && Array.isArray(v.ventures) && Array.isArray(v.wings) && Array.isArray(v.signals) && !!v.club;
+const isContent = (v: unknown): v is SiteContent => {
+  const o = v as Partial<SiteContent> | null;
+  return !!o && Array.isArray(o.programs) && Array.isArray(o.ventures) && Array.isArray(o.wings) && Array.isArray(o.signals) && !!o.club;
+};
 
 function stored(): SiteContent | null {
   try {
@@ -118,6 +121,7 @@ async function send<T>(token: string, method: string, path: string, body?: unkno
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.status === 401) notifyUnauthorized();
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) throw new Error(data.message || `Request failed (${res.status})`);
   if (method !== "GET") load(true);
@@ -146,6 +150,7 @@ export async function uploadContentImage(token: string, file: File): Promise<str
   const form = new FormData();
   form.append("image", file);
   const res = await fetch(`${API_BASE}/content-api/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  if (res.status === 401) notifyUnauthorized();
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) throw new Error(data.message || "Image upload failed");
   return data.url;

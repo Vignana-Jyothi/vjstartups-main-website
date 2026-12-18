@@ -65,8 +65,12 @@ const TOP = 18; // room for the month labels
 const levelFill = (level: number) =>
   level <= 0 ? "hsl(var(--muted-foreground) / 0.14)" : `hsl(var(--primary) / ${[0, 0.28, 0.5, 0.75, 1][Math.min(level, 4)]})`;
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const formatDate = (iso: string) => {
+  const date = new Date(iso);
+  return isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+};
 
 const stage = (value: string) => value.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 

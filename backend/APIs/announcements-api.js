@@ -3,6 +3,8 @@ const router = express.Router();
 const prisma = require('../config/prisma');
 const verifierAuth = require('../middlewares/verifierAuth');
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // GET /announcements-api/ — returns all active announcements, sorted by createdAt descending
 router.get('/', async (req, res) => {
   try {
@@ -27,10 +29,11 @@ router.get('/', async (req, res) => {
 // POST /announcements-api/ — create announcement (admin or wing master only)
 router.post('/', verifierAuth, async (req, res) => {
   try {
-    const { title, content } = req.body;
+    const cleanTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const cleanContent = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
 
     // Basic validation
-    if (!title || !content) {
+    if (!cleanTitle || !cleanContent) {
       return res.status(400).json({
         success: false,
         message: 'Title and content are required'
@@ -40,8 +43,8 @@ router.post('/', verifierAuth, async (req, res) => {
     // Create new announcement
     const announcement = await prisma.announcement.create({
       data: {
-        title,
-        content,
+        title: cleanTitle,
+        content: cleanContent,
         postedByName: [req.user.firstName, req.user.lastName].filter(Boolean).join(' ') || req.user.displayName || 'Anonymous',
         postedByEmail: req.user.email,
         isActive: true
@@ -65,6 +68,12 @@ router.post('/', verifierAuth, async (req, res) => {
 router.delete('/:id', verifierAuth, async (req, res) => {
   try {
     const { id } = req.params;
+    if (!UUID_RE.test(id)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Announcement not found'
+      });
+    }
 
     const announcement = await prisma.announcement.update({
       where: { id },

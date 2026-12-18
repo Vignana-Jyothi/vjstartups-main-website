@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,12 +53,36 @@ const StageTransitionModal = ({
   const [currentStep, setCurrentStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
-  const [responses, setResponses] = useState<Record<string, any>>({});
+  const [responses, setResponses] = useState<Record<string, unknown>>({});
+  const getResponseText = (questionId: string) => {
+    const val = responses[questionId];
+    return val === undefined || val === null ? "" : String(val);
+  };
   const { toast } = useToast();
   const { user } = useUser();
 
   const questionnaireConfig = getQuestionnaireForStage(currentStage);
   const { register, handleSubmit, watch, setValue, formState: { errors }, reset } = useForm();
+
+  const loadPreviousResponses = useCallback(async () => {
+    try {
+      const response = await axios.get<Array<{ id?: string; responseId?: string; responses?: Record<string, unknown> }>>(
+        `${API_BASE}/questionnaire-api/responses/idea/${ideaId}`
+      );
+
+      if (response.data && response.data.length > 0) {
+        const mergedResponses: Record<string, unknown> = {};
+        response.data.forEach((questionnaire) => {
+          if (questionnaire.responses) {
+            Object.assign(mergedResponses, questionnaire.responses);
+          }
+        });
+        setResponses(mergedResponses);
+      }
+    } catch (error) {
+      console.error('Error loading previous responses:', error);
+    }
+  }, [ideaId]);
 
   useEffect(() => {
     if (isOpen) {
@@ -70,41 +94,7 @@ const StageTransitionModal = ({
       // Load previous questionnaire responses for this idea
       loadPreviousResponses();
     }
-  }, [isOpen, reset]);
-
-  const loadPreviousResponses = async () => {
-    try {
-      const response = await axios.get(
-        `${API_BASE}/questionnaire-api/responses/idea/${ideaId}`
-      );
-      
-      console.log('Previous questionnaire data:', response.data);
-      
-      if (response.data && response.data.length > 0) {
-        // Merge all previous responses into one object
-        const mergedResponses = {};
-        response.data.forEach(questionnaire => {
-          if (questionnaire.responses) {
-            console.log('Merging responses from questionnaire:', questionnaire.id || questionnaire.responseId, questionnaire.responses);
-            Object.assign(mergedResponses, questionnaire.responses);
-          }
-        });
-        
-        console.log('Final merged responses after loading previous:', mergedResponses);
-        console.log('TRL 6 fields in merged responses:', {
-          revenueModelIdentified: (mergedResponses as any).revenueModelIdentified,
-          customerWillingnessToPay: (mergedResponses as any).customerWillingnessToPay,
-          marketValidationScore: (mergedResponses as any).marketValidationScore
-        });
-        setResponses(mergedResponses);
-      } else {
-        console.log('No previous responses found for idea:', ideaId);
-      }
-    } catch (error) {
-      console.error('Error loading previous responses:', error);
-      // Continue without previous responses if there's an error
-    }
-  };
+  }, [isOpen, reset, loadPreviousResponses]);
 
   if (!questionnaireConfig) {
     return (
@@ -119,19 +109,15 @@ const StageTransitionModal = ({
   const currentStepConfig = steps[currentStep];
   const progress = ((currentStep + 1) / (steps.length + 1)) * 100; // +1 for summary step
 
-  const onSubmit = async (data: any) => {
+  const onSubmit = async (data: Record<string, unknown>) => {
     // Store current step responses
-    const stepResponses = {};
+    const stepResponses: Record<string, unknown> = {};
     currentStepConfig.questions.forEach(question => {
       stepResponses[question.id] = data[question.id];
     });
     
     const updatedResponses = { ...responses, ...stepResponses };
     setResponses(updatedResponses);
-    
-    console.log('Step responses for current step:', stepResponses);
-    console.log('Previous responses:', responses);
-    console.log('Updated merged responses:', updatedResponses);
 
     if (currentStep < steps.length - 1) {
       setCurrentStep(currentStep + 1);
@@ -143,15 +129,24 @@ const StageTransitionModal = ({
   };
 
   const handleFinalSubmit = async () => {
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to advance stages.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       // Submit questionnaire response
-      const questionnaireResponse = await axios.post(
+      await axios.post(
         `${API_BASE}/questionnaire-api/response`,
         {
-          userId: user?.email,
-          userEmail: user?.email || "anonymous@example.com",
-          userName: user?.name || "Anonymous User",
+          userId: user.email,
+          userEmail: user.email,
+          userName: user.name || user.email,
           ideaId: ideaId,
           stageTransition: {
             from: currentStage,
@@ -167,11 +162,11 @@ const StageTransitionModal = ({
         `${API_BASE}/idea-api/idea/${ideaId}`,
         {
           stage: targetStage,
-          email: user?.email
+          email: user.email
         },
-        {
-          headers: { Authorization: `Bearer ${user?.sessionToken}` }
-        }
+        user.sessionToken
+          ? { headers: { Authorization: `Bearer ${user.sessionToken}` } }
+          : undefined
       );
 
       toast({
@@ -244,7 +239,7 @@ const StageTransitionModal = ({
                           {question.label}
                         </Label>
                         <div className="mt-1 p-3 bg-muted/30 dark:bg-muted/10 rounded-md border text-sm text-foreground/90">
-                          {responses[question.id] || (
+                          {getResponseText(question.id) || (
                             <span className="text-muted-foreground">Not answered</span>
                           )}
                         </div>
@@ -386,7 +381,7 @@ const StageTransitionModal = ({
                       placeholder={question.placeholder}
                       rows={4}
                       className="mt-2 border-input bg-background text-foreground"
-                      defaultValue={responses[question.id] || ''}
+                      defaultValue={getResponseText(question.id)}
                     />
                   )}
                   
@@ -398,13 +393,13 @@ const StageTransitionModal = ({
                       })}
                       placeholder={question.placeholder}
                       className="mt-2 border-input bg-background text-foreground"
-                      defaultValue={responses[question.id] || ''}
+                      defaultValue={getResponseText(question.id)}
                     />
                   )}
                   
                   {question.type === 'select' && (
                     <>
-                      <Select onValueChange={(value) => setValue(question.id, value)} defaultValue={responses[question.id]}>
+                      <Select onValueChange={(value) => setValue(question.id, value)} defaultValue={getResponseText(question.id) || undefined}>
                         <SelectTrigger className="mt-2 border-input bg-background text-foreground">
                           <SelectValue placeholder={question.placeholder || "Select an option"} />
                         </SelectTrigger>

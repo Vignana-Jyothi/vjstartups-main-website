@@ -15,7 +15,7 @@ interface IdeaCardProps {
     stage: number;
     upvotes: number;
     likedByUser?: boolean;
-    comments?: any[];
+    comments?: unknown[];
     team?: Array<{
       name: string;
       role: string;

@@ -18,6 +18,19 @@ export function sessionToken(): string | undefined {
 
 const isApiUrl = (url?: string) => !!url && (url === API_BASE || url.startsWith(`${API_BASE}/`));
 
+let lastUnauthorizedAt = 0;
+
+/** Clear stale client session and notify listeners once on 401 responses. */
+export function notifyUnauthorized(): void {
+  if (!sessionToken()) return;
+  localStorage.removeItem("user");
+  const now = Date.now();
+  if (now - lastUnauthorizedAt > 2000) {
+    lastUnauthorizedAt = now;
+    window.dispatchEvent(new CustomEvent("vj:unauthorized"));
+  }
+}
+
 /** Headers for a fetch() call to the API: the session token when signed in. */
 export function authHeaders(): Record<string, string> {
   const token = sessionToken();
@@ -32,3 +45,16 @@ axios.interceptors.request.use((config) => {
   }
   return config;
 });
+
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const cfg = error?.config;
+    const url = cfg?.baseURL ? `${cfg.baseURL}${cfg.url ?? ""}` : cfg?.url;
+    if (status === 401 && isApiUrl(url)) {
+      notifyUnauthorized();
+    }
+    return Promise.reject(error);
+  }
+);

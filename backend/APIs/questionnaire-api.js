@@ -178,7 +178,19 @@ router.post('/response', actingUser({ email: ['userEmail'], name: ['userName'] }
       stageTransition,
       responses,
       status = 'draft'
-    } = req.body;
+    } = req.body || {};
+
+    const cleanIdeaId = typeof ideaId === 'string' ? ideaId.trim() : '';
+    if (!cleanIdeaId) {
+      return res.status(400).json({ message: 'ideaId is required to save questionnaire responses' });
+    }
+    if (!responses || typeof responses !== 'object' || Array.isArray(responses)) {
+      return res.status(400).json({ message: 'responses must be a valid object' });
+    }
+    const normalizedStatus = String(status || 'draft').trim().toLowerCase();
+    if (!['draft', 'completed'].includes(normalizedStatus)) {
+      return res.status(400).json({ message: 'status must be draft or completed' });
+    }
 
     // Calculate scores based on responses
     const scores = calculateScores(responses);
@@ -192,15 +204,15 @@ router.post('/response', actingUser({ email: ['userEmail'], name: ['userName'] }
       const questionnaire = await tx.questionnaireResponse.create({
         data: {
           responseId: uuidv4(),
-          userId,
+          userId: req.user?.id || userId || null,
           userEmail,
           userName,
-          ideaId,
-          stageFrom: stageTransition?.from || 0,
-          stageTo: stageTransition?.to || 0,
+          ideaId: cleanIdeaId,
+          stageFrom: Number.isFinite(Number(stageTransition?.from)) ? Number(stageTransition.from) : 0,
+          stageTo: Number.isFinite(Number(stageTransition?.to)) ? Number(stageTransition.to) : 0,
           responses,
           overallScore: scores.overallScore,
-          status: status.toUpperCase(), // Convert to enum format
+          status: normalizedStatus.toUpperCase(), // Convert to enum format
           scores: {
             create: {
               problemClarity: scores.problemClarity,
@@ -237,10 +249,10 @@ router.post('/response', actingUser({ email: ['userEmail'], name: ['userName'] }
       });
 
       // If idea is startup worthy and we have an ideaId, update the idea's startup status
-      if (ideaId && startupEvaluation.isStartupWorthy) {
+      if (cleanIdeaId && startupEvaluation.isStartupWorthy) {
         try {
           await tx.idea.update({
-            where: { ideaId: ideaId },
+            where: { ideaId: cleanIdeaId },
             data: {
               isStartupWorthy: true,
               worthinessLevel: startupEvaluation.worthinessLevel.toUpperCase(),
@@ -303,8 +315,18 @@ router.put('/response/:responseId', actingUser({ email: ['userEmail'] }), async 
     }
 
     // Check if the user is the owner of the response
-    if (response.userEmail !== req.body.userEmail) {
+    if (String(response.userEmail || '').toLowerCase() !== String(req.body.userEmail || '').toLowerCase()) {
       return res.status(403).json({ message: "Unauthorized to update this response" });
+    }
+
+    if (req.body.status !== undefined) {
+      const normalizedStatus = String(req.body.status).trim().toLowerCase();
+      if (!['draft', 'completed'].includes(normalizedStatus)) {
+        return res.status(400).json({ message: 'status must be draft or completed' });
+      }
+    }
+    if (req.body.responses !== undefined && (!req.body.responses || typeof req.body.responses !== 'object' || Array.isArray(req.body.responses))) {
+      return res.status(400).json({ message: 'responses must be a valid object' });
     }
 
     // Merge responses
@@ -425,7 +447,7 @@ router.delete('/response/:responseId', actingUser({ email: ['userEmail'] }), asy
     }
 
     // Check if the user is the owner of the response
-    if (response.userEmail !== req.body.userEmail) {
+    if (String(response.userEmail || '').toLowerCase() !== String(req.body.userEmail || '').toLowerCase()) {
       return res.status(403).json({ message: "Unauthorized to delete this response" });
     }
 

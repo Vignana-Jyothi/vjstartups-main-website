@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { API_BASE } from "@/config/api";
+import { notifyUnauthorized } from "@/lib/apiAuth";
 import { successStories as builtIn, type SuccessStory } from "./successStories";
 
 // Success stories come from the backend (/story-api), written up by admins and wing masters at
@@ -79,6 +80,7 @@ async function send<T>(token: string, method: string, path: string, body?: unkno
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.status === 401) notifyUnauthorized();
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) throw new Error(data.message || `Request failed (${res.status})`);
   cache.clear();
@@ -97,6 +99,7 @@ export async function uploadStoryImage(token: string, file: File): Promise<strin
   const form = new FormData();
   form.append("image", file);
   const res = await fetch(`${API_BASE}/story-api/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form });
+  if (res.status === 401) notifyUnauthorized();
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.url) throw new Error(data.message || "Image upload failed");
   return data.url;

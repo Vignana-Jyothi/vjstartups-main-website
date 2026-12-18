@@ -72,6 +72,7 @@ interface QuestionnaireResults {
 }
 
 interface IdeaValidationQuestionnaireProps {
+  ideaId?: string;
   stageTransition?: {
     from: number;
     to: number;
@@ -80,7 +81,96 @@ interface IdeaValidationQuestionnaireProps {
   onComplete?: () => void;
 }
 
-const IdeaValidationQuestionnaire = ({ stageTransition, onComplete }: IdeaValidationQuestionnaireProps = {}) => {
+function buildLocalAssessment(responses: QuestionnaireData): QuestionnaireResults {
+  let problemScore = 0;
+  if (responses.problemDescription && responses.problemDescription.length > 50) problemScore += 30;
+  if (responses.problemSeverity >= 4) problemScore += 25;
+  if (responses.problemFrequency === "daily" || responses.problemFrequency === "weekly") problemScore += 25;
+  if (responses.customerValidation && responses.customerValidation.includes("interviewed")) problemScore += 20;
+  const problemClarity = Math.min(problemScore, 100);
+
+  let marketScore = 0;
+  if (responses.targetAudience && responses.targetAudience.length > 30) marketScore += 25;
+  if (responses.audienceSize === "large" || responses.audienceSize === "medium") marketScore += 25;
+  if (responses.marketSize === "billion" || responses.marketSize === "million") marketScore += 25;
+  if (responses.earlyAdopters && responses.earlyAdopters.length > 20) marketScore += 25;
+  const marketPotential = Math.min(marketScore, 100);
+
+  let solutionScore = 0;
+  if (responses.solutionDescription && responses.solutionDescription.length > 50) solutionScore += 25;
+  if (responses.technicalFeasibility >= 4) solutionScore += 25;
+  if (responses.uniqueValue && responses.uniqueValue.length > 30) solutionScore += 25;
+  if (responses.revenueModel && responses.revenueModel.length > 10) solutionScore += 25;
+  const solutionViability = Math.min(solutionScore, 100);
+
+  let competitiveScore = 0;
+  if (responses.competitiveAdvantage && responses.competitiveAdvantage.length > 30) competitiveScore += 35;
+  if (responses.marketGaps && responses.marketGaps.length > 20) competitiveScore += 35;
+  if (responses.existingSolutions && responses.existingSolutions.includes("limited")) competitiveScore += 30;
+  const competitivePosition = Math.min(competitiveScore, 100);
+
+  let executionScore = 0;
+  if (responses.resourceRequirements && responses.resourceRequirements.length > 20) executionScore += 20;
+  if (responses.timeToMarket === "3-6 months" || responses.timeToMarket === "6-12 months") executionScore += 20;
+  if (responses.immediateActions && responses.immediateActions.length > 0) executionScore += 30;
+  if (responses.mitigationStrategies && responses.mitigationStrategies.length > 20) executionScore += 30;
+  const executionReadiness = Math.min(executionScore, 100);
+
+  const overallScore = Math.round(
+    problemClarity * 0.25 +
+      marketPotential * 0.25 +
+      solutionViability * 0.2 +
+      competitivePosition * 0.15 +
+      executionReadiness * 0.15
+  );
+
+  const recommendations: string[] = [];
+  if (problemClarity < 70) {
+    recommendations.push("Conduct more customer interviews to better understand the problem");
+    recommendations.push("Create detailed user personas and pain point analysis");
+  }
+  if (marketPotential < 70) {
+    recommendations.push("Research market size and growth trends more thoroughly");
+    recommendations.push("Identify and validate your target customer segments");
+  }
+  if (solutionViability < 70) {
+    recommendations.push("Develop a minimum viable product (MVP) to test core assumptions");
+    recommendations.push("Validate technical feasibility with prototypes or proof of concepts");
+  }
+  if (competitivePosition < 70) {
+    recommendations.push("Conduct comprehensive competitive analysis");
+    recommendations.push("Identify and strengthen your unique value proposition");
+  }
+  if (executionReadiness < 70) {
+    recommendations.push("Create a detailed project timeline and resource plan");
+    recommendations.push("Identify potential risks and develop mitigation strategies");
+  }
+  if (overallScore >= 80) {
+    recommendations.push("Your idea shows strong potential! Consider developing a business plan");
+    recommendations.push("Start building an MVP and gathering early user feedback");
+  } else if (overallScore >= 60) {
+    recommendations.push("Your idea has potential but needs refinement in key areas");
+    recommendations.push("Focus on the lowest-scoring areas for improvement");
+  } else {
+    recommendations.push("Consider pivoting or significantly refining your idea");
+    recommendations.push("Conduct more market research before proceeding");
+  }
+
+  return {
+    responseId: "local-assessment",
+    score: {
+      problemClarity,
+      marketPotential,
+      solutionViability,
+      competitivePosition,
+      executionReadiness,
+      overallScore,
+    },
+    recommendations,
+  };
+}
+
+const IdeaValidationQuestionnaire = ({ ideaId, stageTransition, onComplete }: IdeaValidationQuestionnaireProps = {}) => {
   const [currentStep, setCurrentStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [results, setResults] = useState<QuestionnaireResults | null>(null);
@@ -128,20 +218,37 @@ const IdeaValidationQuestionnaire = ({ stageTransition, onComplete }: IdeaValida
       return;
     }
 
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to submit your validation assessment.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const response = await axios.post(
-        `${API_BASE}/questionnaire-api/response`,
-        {
-          userId: user?.email,
-          userEmail: user?.email || "anonymous@example.com",
-          userName: user?.name || "Anonymous User",
-          responses: data,
-          status: 'completed'
-        }
-      );
+      let assessmentResults: QuestionnaireResults;
+      if (ideaId) {
+        const response = await axios.post<QuestionnaireResults>(
+          `${API_BASE}/questionnaire-api/response`,
+          {
+            userId: user.email,
+            userEmail: user.email,
+            userName: user.name || user.email,
+            ideaId,
+            stageTransition,
+            responses: data,
+            status: 'completed'
+          }
+        );
+        assessmentResults = response.data;
+      } else {
+        assessmentResults = buildLocalAssessment(data);
+      }
 
-      setResults(response.data);
+      setResults(assessmentResults);
       toast({
         title: "Assessment Complete!",
         description: "Your idea validation results are ready.",
@@ -151,11 +258,16 @@ const IdeaValidationQuestionnaire = ({ stageTransition, onComplete }: IdeaValida
       if (onComplete) {
         onComplete();
       }
-    } catch (error) {
+    } catch (error: unknown) {
       console.error("Error submitting questionnaire:", error);
+      const axiosErr = axios.isAxiosError(error) ? error : null;
+      const errData = axiosErr?.response?.data as { message?: string; error?: string } | undefined;
       toast({
-        title: "Submission Failed",
-        description: "Please try again later.",
+        title: axiosErr?.response?.status === 401 ? "Session expired" : "Submission Failed",
+        description:
+          errData?.message ||
+          errData?.error ||
+          "Please try again later.",
         variant: "destructive",
       });
     } finally {

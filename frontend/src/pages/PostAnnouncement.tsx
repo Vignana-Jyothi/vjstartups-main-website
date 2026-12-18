@@ -9,6 +9,7 @@ import '@/components/design-system/listing.css';
 import '@/components/design-system/forms.css';
 import { toast } from '@/components/ui/use-toast';
 import { API_BASE } from "@/config/api";
+import { notifyUnauthorized } from "@/lib/apiAuth";
 
 const PostAnnouncement = () => {
   const { user } = useUser();
@@ -53,6 +54,15 @@ const PostAnnouncement = () => {
       return;
     }
 
+    if (!user.adminToken) {
+      toast({
+        title: 'Admin token missing',
+        description: 'Please log out and sign in again to post announcements.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -63,14 +73,18 @@ const PostAnnouncement = () => {
           Authorization: `Bearer ${user.adminToken}`,
         },
         body: JSON.stringify({
-          title: formData.title,
-          content: formData.content,
+          title: formData.title.trim(),
+          content: formData.content.trim(),
         }),
       });
 
-      const data = await response.json();
+      if (response.status === 401) {
+        notifyUnauthorized();
+      }
 
-      if (data.success) {
+      const data = await response.json().catch(() => ({}));
+
+      if (response.ok && data.success) {
         toast({
           title: 'Success!',
           description: 'Announcement posted successfully.',
@@ -78,13 +92,13 @@ const PostAnnouncement = () => {
         setFormData({ title: '', content: '' });
         navigate('/');
       } else {
-        throw new Error(data.message || 'Failed to post announcement');
+        throw new Error(data.message || `Failed to post announcement (${response.status})`);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('Error posting announcement:', error);
       toast({
         title: 'Error',
-        description: error.message || 'Failed to post announcement. Please try again.',
+        description: error instanceof Error ? error.message : 'Failed to post announcement. Please try again.',
         variant: 'destructive',
       });
     } finally {

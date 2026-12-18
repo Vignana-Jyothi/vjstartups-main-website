@@ -29,7 +29,73 @@ import "./manage.css";
 // the home page's Signals, the club's text and numbers). The backend checks the role again and
 // cleans every field; changes reach the public pages within a minute.
 
-type Item = Record<string, any>;
+interface EditableRow {
+  _k?: number;
+  id?: string;
+  name?: string;
+  designation?: string;
+  department?: string;
+  expertise?: string[];
+  email?: string;
+  contact?: string;
+  whatsappNumber?: string;
+  availability?: string;
+  location?: string;
+  note?: string;
+  resumeLink?: string;
+  title?: string;
+  description?: string;
+  link?: string;
+  status?: string;
+  edition?: string | number;
+  currentActivity?: string;
+  achievements?: string[];
+  value?: string;
+  label?: string;
+}
+
+interface EditableItem {
+  id?: string;
+  isPublished?: boolean;
+  sortOrder?: number;
+  updatedByName?: string;
+  updatedAt?: string;
+  title?: string;
+  subtitle?: string;
+  duration?: string;
+  status?: string;
+  edition?: string | number;
+  category?: string;
+  onHomePage?: boolean;
+  shortDescription?: string;
+  overview?: string;
+  howToParticipate?: string[];
+  support?: string[];
+  benefits?: string[];
+  eligibility?: string[];
+  timeline?: string[];
+  resources?: EditableRow[];
+  mentors?: EditableRow[];
+  contact?: { email?: string; coordinator?: string };
+  name?: string;
+  sector?: string;
+  description?: string;
+  imageUrl?: string;
+  website?: string;
+  purpose?: string;
+  focusAreas?: string[];
+  achievements?: string[];
+  currentProjects?: string[];
+  subWings?: EditableRow[];
+  value?: string;
+  note?: string;
+  tagline?: string;
+  mission?: string;
+  vision?: string;
+  stats?: EditableRow[];
+}
+
+type Item = EditableItem;
 type ListKey = "programs" | "ventures" | "wings" | "signals";
 
 type Tab = {
@@ -74,10 +140,10 @@ const TABS: Tab[] = [
 // own state when a row above them is removed. The backend drops it.
 let keySeq = 0;
 const withKey = <T extends object>(row: T) => ({ ...row, _k: ++keySeq });
-const keyed = (rows?: Item[]) => (rows ?? []).map(withKey);
+const keyed = (rows?: EditableRow[]) => (rows ?? []).map(withKey);
 
 function prepare(tab: Tab, item: Item): Item {
-  const copy = structuredClone(item);
+  const copy = structuredClone(item) as EditableItem;
   if (tab.kind === "program") Object.assign(copy, { mentors: keyed(copy.mentors), resources: keyed(copy.resources), contact: copy.contact ?? {} });
   if (tab.kind === "wing") copy.subWings = keyed(copy.subWings);
   if (tab.kind === "club") copy.stats = keyed(copy.stats);
@@ -150,11 +216,11 @@ function Select({ id, label, value, options, onChange }: { id: string; label: st
 }
 
 function Rows({ items, blank, addLabel, onChange, render }: {
-  items: Item[];
-  blank: () => Item;
+  items: EditableRow[];
+  blank: () => EditableRow;
   addLabel: string;
-  onChange: (rows: Item[]) => void;
-  render: (row: Item, set: (patch: Item) => void, i: number) => ReactNode;
+  onChange: (rows: EditableRow[]) => void;
+  render: (row: EditableRow, set: (patch: EditableRow) => void, i: number) => ReactNode;
 }) {
   return (
     <>
@@ -442,7 +508,7 @@ const ManageContent = () => {
     if (!editing) return;
     const { tab: t, item, id } = editing;
     const required = t.kind === "program" || t.kind === "signal" ? "title" : "name";
-    if (!String(item[required] ?? "").trim()) {
+    if (!String((required === "title" ? item.title : item.name) ?? "").trim()) {
       toast({ title: "Almost there", description: `The ${t.one} needs ${required === "title" && t.kind === "signal" ? "a description" : "a name"}.`, variant: "destructive" });
       return;
     }

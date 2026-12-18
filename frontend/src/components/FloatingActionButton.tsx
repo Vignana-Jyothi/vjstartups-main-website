@@ -63,7 +63,7 @@ const FloatingActionButton = () => {
         label: 'Give Feedback',
         action: () => {
           // Replace with your actual Google Form URL
-          window.open('https://forms.gle/MoSnmC9PhxXq5CmD9', '_blank');
+          window.open('https://forms.gle/MoSnmC9PhxXq5CmD9', '_blank', 'noopener,noreferrer');
           setIsOpen(false);
         },
         color: 'text-white'
@@ -91,7 +91,7 @@ const FloatingActionButton = () => {
       label: 'Get Help',
       action: () => {
         // Replace with your actual community/help link
-        window.open('https://chat.whatsapp.com/IBfChZgpT8qJoHKbBWMvqA', '_blank');
+        window.open('https://chat.whatsapp.com/IBfChZgpT8qJoHKbBWMvqA', '_blank', 'noopener,noreferrer');
         setIsOpen(false);
       },
       color: 'text-white'

@@ -14,9 +14,9 @@ interface Comment {
 
 interface CommentSectionProps {
   comments: Comment[];
-  onAddComment: (content: string) => void;
+  onAddComment: (content: string) => boolean | void | Promise<boolean | void>;
   onLikeComment: (commentId: string, replyId?: string) => void;
-  onReply: (commentId: string, content: string) => void;
+  onReply: (commentId: string, content: string) => boolean | void | Promise<boolean | void>;
 }
 
 const initial = (name: string) => (name.trim().charAt(0) || "A").toUpperCase();
@@ -30,8 +30,10 @@ const CommentSection = ({ comments, onAddComment, onLikeComment, onReply }: Comm
     if (newComment.trim() && !isSubmitting) {
       setIsSubmitting(true);
       try {
-        await onAddComment(newComment);
-        setNewComment("");
+        const res = await onAddComment(newComment);
+        if (res !== false) {
+          setNewComment("");
+        }
       } finally {
         setIsSubmitting(false);
       }
@@ -43,8 +45,10 @@ const CommentSection = ({ comments, onAddComment, onLikeComment, onReply }: Comm
     if (content && !isSubmitting) {
       setIsSubmitting(true);
       try {
-        await onReply(commentId, content);
-        setReplyInputs((prev) => ({ ...prev, [commentId]: "" }));
+        const res = await onReply(commentId, content);
+        if (res !== false) {
+          setReplyInputs((prev) => ({ ...prev, [commentId]: "" }));
+        }
       } finally {
         setIsSubmitting(false);
       }

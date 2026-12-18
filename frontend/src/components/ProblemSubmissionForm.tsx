@@ -1,4 +1,4 @@
-import { authHeaders } from "@/lib/apiAuth";
+import { authHeaders, notifyUnauthorized } from "@/lib/apiAuth";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
@@ -35,9 +35,9 @@ interface ProblemFormData {
 }
 
 interface ProblemSubmissionFormProps {
-  onProblemAdded?: (problem: any) => void; // for new submissions
-  initialData?: any; // for update
-  onUpdate?: (updatedProblem: any) => void; // callback for update
+  onProblemAdded?: (problem: Record<string, unknown>) => void; // for new submissions
+  initialData?: Partial<ProblemFormData> & { id?: string; problemId?: string }; // for update
+  onUpdate?: (updatedProblem: Record<string, unknown>) => void; // callback for update
 }
 
 const ProblemSubmissionForm = ({
@@ -81,15 +81,15 @@ const ProblemSubmissionForm = ({
   const validateCollaborators = (collaboratorsText: string) => {
     if (!collaboratorsText.trim()) {
       setCollaboratorErrors([]);
-      return [];
+      return { validEmails: [] as string[], invalidEmails: [] as string[] };
     }
 
     const emails = collaboratorsText.split(",").map(email => email.trim()).filter(email => email);
-    const invalidEmails = emails.filter(email => !email.endsWith('@vnrvjiet.in'));
-    const validEmails = emails.filter(email => email.endsWith('@vnrvjiet.in'));
+    const invalidEmails = emails.filter(email => !email.toLowerCase().endsWith('@vnrvjiet.in'));
+    const validEmails = emails.filter(email => email.toLowerCase().endsWith('@vnrvjiet.in'));
     
     setCollaboratorErrors(invalidEmails);
-    return validEmails;
+    return { validEmails, invalidEmails };
   };
 
   const handleOpenChange = (isOpen: boolean) => {
@@ -111,11 +111,11 @@ const ProblemSubmissionForm = ({
     }
 
     // Validate collaborators before submission
-    const validCollaborators = validateCollaborators(data.collaborators || "");
-    if (collaboratorErrors.length > 0) {
+    const { validEmails: validCollaborators, invalidEmails } = validateCollaborators(data.collaborators || "");
+    if (invalidEmails.length > 0) {
       toast({
         title: "Invalid collaborators",
-        description: `The following emails are invalid: ${collaboratorErrors.join(", ")}. Only @vnrvjiet.in emails are allowed.`,
+        description: `The following emails are invalid: ${invalidEmails.join(", ")}. Only @vnrvjiet.in emails are allowed.`,
         variant: "destructive",
       });
       return;
@@ -148,7 +148,7 @@ const ProblemSubmissionForm = ({
         // Update
         response = await fetch(
           `${API_BASE}/problem-api/problems/${initialData.problemId}`,
-          { method: "PUT", body: formData, headers: { Authorization: `Bearer ${user.sessionToken}` } }
+          { method: "PUT", body: formData, headers: authHeaders() }
         );
       } else {
         // New problem
@@ -158,6 +158,9 @@ const ProblemSubmissionForm = ({
         );
       }
 
+      if (response.status === 401) {
+        notifyUnauthorized();
+      }
       if (!response.ok) throw new Error("Failed");
 
       const result = await response.json();

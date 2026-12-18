@@ -69,10 +69,18 @@ const SubmitIdea: React.FC = () => {
     attachments: [{ name: '', file: null, accessLevel: 'public' }],
   });
 
+interface SelectableProblemSummary {
+  id?: string;
+  problemId: string;
+  title: string;
+  briefparagraph?: string;
+  description?: string;
+}
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [titleImagePreview, setTitleImagePreview] = useState<string | null>(null);
-  const [problems, setProblems] = useState<any[]>([]);
-  const [filteredProblems, setFilteredProblems] = useState<any[]>([]);
+  const [problems, setProblems] = useState<SelectableProblemSummary[]>([]);
+  const [filteredProblems, setFilteredProblems] = useState<SelectableProblemSummary[]>([]);
   const [problemSearch, setProblemSearch] = useState("");
   const [showProblemDropdown, setShowProblemDropdown] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -180,7 +188,7 @@ const SubmitIdea: React.FC = () => {
     };
   }, []);
 
-  const handleInputChange = (field: keyof IdeaFormData, value: any) => {
+  const handleInputChange = <K extends keyof IdeaFormData>(field: K, value: IdeaFormData[K]) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
@@ -261,7 +269,7 @@ const SubmitIdea: React.FC = () => {
     }));
   };
 
-  const updateAttachment = (index: number, field: keyof IdeaAttachment, value: any) => {
+  const updateAttachment = <K extends keyof IdeaAttachment>(index: number, field: K, value: IdeaAttachment[K]) => {
     setFormData(prev => ({
       ...prev,
       attachments: prev.attachments.map((attachment, i) => 

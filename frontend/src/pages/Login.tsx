@@ -13,7 +13,7 @@ function GoogleButton() {
   const navigate = useNavigate();
   const { setUser } = useUser();
 
-  const handleGoogleLogin = async (credentialResponse: any) => {
+  const handleGoogleLogin = async (credentialResponse: { credential?: string }) => {
     if (!credentialResponse.credential) return;
     try {
       const res = await fetch(`${API_BASE}/auth/google`, {

@@ -19,14 +19,85 @@ import { stageLabels } from "@/data/mockData";
 import axios from "axios";
 import { useUser } from "./UserContext";
 import { API_BASE } from "@/config/api";
+import { toast } from "@/hooks/use-toast";
+
+interface IdeaLinkItem {
+  title: string;
+  description?: string;
+  url: string;
+  accessLevel?: string;
+}
+
+interface IdeaAttachmentItem {
+  name?: string;
+  url?: string;
+  accessLevel?: string;
+}
+
+interface IdeaTeamMember {
+  name: string;
+  role?: string;
+  email?: string;
+}
+
+interface IdeaReplyItem {
+  replyId?: string;
+  id?: string;
+  author?: string;
+  content?: string;
+  createdAt?: string;
+  likes?: Array<string | { userEmail?: string | null }>;
+}
+
+interface IdeaCommentItem {
+  commentId?: string;
+  id?: string;
+  author?: string;
+  content?: string;
+  createdAt?: string;
+  likes?: Array<string | { userEmail?: string | null }>;
+  replies?: IdeaReplyItem[];
+}
+
+interface IdeaDetailData {
+  ideaId: string;
+  title: string;
+  description: string;
+  titleImage?: string;
+  stage: number;
+  mentor?: string;
+  contact?: string;
+  targetCustomers?: string;
+  addedByEmail?: string;
+  upvotes?: number;
+  upvotedBy?: Array<string | { userEmail?: string | null }>;
+  team?: IdeaTeamMember[];
+  collaborators?: string[];
+  links?: IdeaLinkItem[];
+  attachments?: IdeaAttachmentItem[];
+  relatedProblemId?: string;
+  startupStatus?: {
+    isWorthy?: boolean;
+    hasStartupCreated?: boolean;
+    level?: string;
+  };
+}
+
+interface RelatedProblemData {
+  problemId: string;
+  title: string;
+}
+
+const safeExternalUrl = (raw?: string) => (raw && /^https?:\/\//i.test(raw.trim()) ? raw.trim() : null);
 
 export default function IdeaDetail() {
   const { slug } = useParams();
   const id = extractIdeaIdFromSlug(slug || '');
-  const [idea, setIdea] = useState<any>(null);
-  const [problem, setProblem] = useState<any>(null);
-  const [comments, setComments] = useState<any[]>([]);
+  const [idea, setIdea] = useState<IdeaDetailData | null>(null);
+  const [problem, setProblem] = useState<RelatedProblemData | null>(null);
+  const [comments, setComments] = useState<IdeaCommentItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "missing" | "error" | null>(null);
   const [showAllAttachments, setShowAllAttachments] = useState(false);
   const [showAllLinks, setShowAllLinks] = useState(false);
   const [showStageTransition, setShowStageTransition] = useState(false);
@@ -48,11 +119,11 @@ export default function IdeaDetail() {
       );
 
       // Update the idea in state
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         upvotes: res.data.upvotes,
         upvotedBy: res.data.upvotedBy
-      }));
+      } : prev);
     } catch (err) {
       console.error("Error toggling upvote:", err);
     }
@@ -75,10 +146,10 @@ export default function IdeaDetail() {
         console.error('❌ Error reloading idea after stage transition:', error);
         // Fallback to just updating stage if reload fails
         if (idea) {
-          setIdea(prev => ({
+          setIdea(prev => prev ? {
             ...prev,
             stage: prev.stage + 1
-          }));
+          } : prev);
         }
       }
     }
@@ -98,10 +169,10 @@ export default function IdeaDetail() {
         headers: { Authorization: `Bearer ${user.sessionToken}` }
       });
       
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         stage: newStage
-      }));
+      } : prev);
       
       console.log(`Stage reset to ${newStage} successfully`);
     } catch (error) {
@@ -112,65 +183,98 @@ export default function IdeaDetail() {
   // Fetch idea details
   useEffect(() => {
     const fetchIdeaDetails = async () => {
-      if (!id) return;
+      if (!id) {
+        setLoadError("missing");
+        setLoading(false);
+        return;
+      }
       
       try {
         const ideaResponse = await axios.get(`${API_BASE}/idea-api/ideas/${id}`, {
           params: { userEmail: user?.email },
-          headers: { 'user-email': user?.email }
+          headers: user?.email ? { 'user-email': user.email } : undefined
         });
         setIdea(ideaResponse.data);
         
-        console.log('Idea loaded:', ideaResponse.data);
-        console.log('Startup Status:', ideaResponse.data.startupStatus);
-        console.log('Is Startup Worthy?', ideaResponse.data.startupStatus?.isWorthy);
-        console.log('Has Startup Created?', ideaResponse.data.startupStatus?.hasStartupCreated);
-        
-        // Fetch related problem if available
+        // Fetch related problem if available (non-fatal if the problem was removed)
         if (ideaResponse.data.relatedProblemId) {
-          const problemResponse = await axios.get(
-            `${API_BASE}/problem-api/problems/${ideaResponse.data.relatedProblemId}`
-          );
-          setProblem(problemResponse.data);
+          try {
+            const problemResponse = await axios.get(
+              `${API_BASE}/problem-api/problems/${ideaResponse.data.relatedProblemId}`
+            );
+            setProblem(problemResponse.data);
+          } catch (problemError) {
+            console.warn("Could not load related problem:", problemError);
+            setProblem(null);
+          }
         }
         
         // Fetch comments
         const commentsResponse = await axios.get(
           `${API_BASE}/idea-api/ideas/${id}/comments`
         );
-        console.log("Comments data received:", commentsResponse.data);
         
         // Make sure we have a proper array of comment objects
-        const safeComments = Array.isArray(commentsResponse.data) 
-          ? commentsResponse.data.map(comment => typeof comment === 'object' ? {...comment} : {})
+        const safeComments: IdeaCommentItem[] = Array.isArray(commentsResponse.data)
+          ? commentsResponse.data.filter((comment): comment is IdeaCommentItem => Boolean(comment && typeof comment === 'object')).map(comment => ({ ...comment }))
           : [];
           
         setComments(safeComments);
-      } catch (error) {
+      } catch (error: unknown) {
         console.error("Error fetching idea details:", error);
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        if (status === 401) setLoadError("auth");
+        else if (status === 404) setLoadError("missing");
+        else setLoadError("error");
       } finally {
         setLoading(false);
       }
     };
     
     fetchIdeaDetails();
-  }, [id]);
+  }, [id, user?.email]);
+
+  if (loading) {
+    return (
+      <div className="page-shell lx dt" style={{ "--lx-accent": "var(--lime)" } as CSSProperties}>
+        <div className="lx-section"><div className="lx-loading">Loading idea</div></div>
+      </div>
+    );
+  }
 
   if (!idea) {
     return (
-      <div className="min-h-screen pt-24 px-4 flex items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-vj-primary mb-4">Idea Not Found</h1>
-          <Link to="/ideas">
-            <Button>Back to Ideas</Button>
-          </Link>
+      <div className="page-shell lx dt" style={{ "--lx-accent": "var(--lime)" } as CSSProperties}>
+        <div className="lx-section">
+          <div className="lx-empty">
+            <strong>
+              {loadError === "auth"
+                ? "Sign in to view this idea."
+                : loadError === "error"
+                ? "Couldn't load idea."
+                : "Idea not found"}
+            </strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <Link to="/ideas" className="lx-cta">All ideas ↗</Link>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
   const handleAddComment = async (content: string) => {
-    if (!user?.email || !id) return;
+    if (!id) return false;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to post a comment.",
+        variant: "destructive",
+      });
+      return false;
+    }
     
     try {
       const response = await axios.post(
@@ -183,32 +287,62 @@ export default function IdeaDetail() {
       );
       
       // Add the new comment to the list
-      setComments([...comments, response.data]);
-    } catch (error) {
+      setComments((prev) => [...prev, response.data]);
+      return true;
+    } catch (error: unknown) {
       console.error("Error adding comment:", error);
+      const msg = axios.isAxiosError(error) ? (error.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Failed to add comment",
+        description: msg || "Please try again.",
+        variant: "destructive",
+      });
+      return false;
     }
   };
 
-  const handleLikeComment = async (commentId: string) => {
-    if (!user?.email || !id) return;
+  const handleLikeComment = async (commentId: string, replyId?: string) => {
+    if (!id) return;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to like comments.",
+        variant: "destructive",
+      });
+      return;
+    }
     
     try {
       const response = await axios.post(
         `${API_BASE}/idea-api/ideas/${id}/comments/${commentId}/like`,
-        { email: user.email }
+        { email: user.email, ...(replyId ? { replyId } : {}) }
       );
       
       // Update the comment in the list - make sure we don't accidentally use the whole comment object directly
-      setComments(comments.map(comment =>
-        comment.id === commentId ? {...response.data} : comment
+      setComments((prev) => prev.map(comment =>
+        (comment.commentId || comment.id) === commentId ? {...response.data} : comment
       ));
-    } catch (error) {
+    } catch (error: unknown) {
       console.error("Error liking comment:", error);
+      const msg = axios.isAxiosError(error) ? (error.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Action failed",
+        description: msg || "Could not update like.",
+        variant: "destructive",
+      });
     }
   };
 
   const handleReply = async (commentId: string, content: string) => {
-    if (!user?.email || !id) return;
+    if (!id) return false;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to reply.",
+        variant: "destructive",
+      });
+      return false;
+    }
     
     try {
       const response = await axios.post(
@@ -221,11 +355,19 @@ export default function IdeaDetail() {
       );
       
       // Update the comment with the new reply - use a copy to avoid React rendering issues
-      setComments(comments.map(comment =>
-        comment.id === commentId ? {...response.data} : comment
+      setComments((prev) => prev.map(comment =>
+        (comment.commentId || comment.id) === commentId ? {...response.data} : comment
       ));
-    } catch (error) {
+      return true;
+    } catch (error: unknown) {
       console.error("Error adding reply:", error);
+      const msg = axios.isAxiosError(error) ? (error.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Failed to post reply",
+        description: msg || "Please try again.",
+        variant: "destructive",
+      });
+      return false;
     }
   };
 
@@ -254,10 +396,10 @@ export default function IdeaDetail() {
       );
 
       // Update the idea with new attachment
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         attachments: [...(prev.attachments || []), response.data]
-      }));
+      } : prev);
 
       setShowAddAttachment(false);
     } catch (error) {
@@ -278,10 +420,10 @@ export default function IdeaDetail() {
       );
 
       // Update the idea by removing the attachment
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         attachments: prev.attachments?.filter((_, i) => i !== index) || []
-      }));
+      } : prev);
     } catch (error) {
       console.error("Error deleting attachment:", error);
     }
@@ -301,10 +443,10 @@ export default function IdeaDetail() {
       );
 
       // Update the idea with new link
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         links: [...(prev.links || []), response.data]
-      }));
+      } : prev);
 
       setNewLink({ title: '', description: '', url: '', accessLevel: 'public' });
       setShowAddLink(false);
@@ -324,21 +466,22 @@ export default function IdeaDetail() {
       );
 
       // Update the idea by removing the link
-      setIdea(prev => ({
+      setIdea(prev => prev ? {
         ...prev,
         links: prev.links?.filter((_, i) => i !== index) || []
-      }));
+      } : prev);
     } catch (error) {
       console.error("Error deleting link:", error);
     }
   };
 
   // Check if user can edit (creator, team member, or collaborator)
-  const canEdit = user?.email && (
-    user.email === idea?.addedByEmail ||
-    idea?.team?.some(member => member.email === user.email) ||
-    idea?.collaborators?.includes(user.email)
-  );
+  const userEmailLower = user?.email?.toLowerCase();
+  const canEdit = Boolean(userEmailLower && (
+    userEmailLower === idea?.addedByEmail?.toLowerCase() ||
+    idea?.team?.some(member => member.email?.toLowerCase() === userEmailLower) ||
+    idea?.collaborators?.some(c => c?.toLowerCase() === userEmailLower)
+  ));
 
   // Safely determine which image to use
   const share = async () => {
@@ -362,20 +505,20 @@ export default function IdeaDetail() {
   }
 
   const stage = Math.min(Math.max(idea.stage || 1, 1), stageLabels.length);
-  const mappedComments = (comments || []).map((comment: any) => {
-    const c = typeof comment === "object" ? comment : {};
+  const mappedComments = (comments || []).map((comment) => {
+    const c = comment && typeof comment === "object" ? comment : {};
     return {
-      id: c.id || c.commentId || `temp-${Math.random().toString(36).substring(7)}`,
+      id: c.commentId || c.id || `temp-${Math.random().toString(36).substring(7)}`,
       author: c.author || "Anonymous",
       avatar: "",
       content: c.content || "",
       timestamp: c.createdAt ? new Date(c.createdAt).toLocaleString() : "",
       likes: c.likes?.length || 0,
       isLiked: hasUpvoted(c.likes, user?.email),
-      replies: (c.replies || []).map((reply: any) => {
-        const r = typeof reply === "object" ? reply : {};
+      replies: (c.replies || []).map((reply) => {
+        const r = reply && typeof reply === "object" ? reply : {};
         return {
-          id: r.id || r.replyId || `temp-reply-${Math.random().toString(36).substring(7)}`,
+          id: r.replyId || r.id || `temp-reply-${Math.random().toString(36).substring(7)}`,
           author: r.author || "Anonymous",
           avatar: "",
           content: r.content || "",
@@ -386,7 +529,7 @@ export default function IdeaDetail() {
       }),
     };
   });
-  const links: any[] = idea.links || [];
+  const links: IdeaLinkItem[] = idea.links || [];
 
   return (
     <div className="page-shell lx dt" style={accent}>
@@ -432,7 +575,16 @@ export default function IdeaDetail() {
           </div>
 
           {idea.startupStatus?.isWorthy && !idea.startupStatus?.hasStartupCreated && (
-            <StartupPromoCard ideaId={idea.ideaId} worthinessLevel={idea.startupStatus.level} />
+            <StartupPromoCard
+              ideaId={idea.ideaId}
+              worthinessLevel={
+                idea.startupStatus.level === "high" ||
+                idea.startupStatus.level === "medium" ||
+                idea.startupStatus.level === "low"
+                  ? idea.startupStatus.level
+                  : "low"
+              }
+            />
           )}
 
           <div className="dt-fields">
@@ -494,18 +646,28 @@ export default function IdeaDetail() {
                   </div>
                   {links.length > 0 ? (
                     <ul className="dt-links">
-                      {links.slice(0, showAllLinks ? links.length : 4).map((link, index) => (
-                        <li key={index}>
-                          <a href={link.url} target="_blank" rel="noopener noreferrer">
-                            <b>{link.title}</b>
-                            {link.description && <small>{link.description}</small>}
-                            <em>{link.accessLevel === "public" ? "Open" : link.accessLevel} ↗</em>
-                          </a>
-                          {canEdit && (
-                            <button type="button" className="lx-textbtn dt-danger" onClick={() => handleDeleteLink(index)}>Remove</button>
-                          )}
-                        </li>
-                      ))}
+                      {links.slice(0, showAllLinks ? links.length : 4).map((link, index) => {
+                        const href = safeExternalUrl(link.url);
+                        return (
+                          <li key={index}>
+                            {href ? (
+                              <a href={href} target="_blank" rel="noopener noreferrer">
+                                <b>{link.title}</b>
+                                {link.description && <small>{link.description}</small>}
+                                <em>{link.accessLevel === "public" ? "Open" : link.accessLevel} ↗</em>
+                              </a>
+                            ) : (
+                              <div>
+                                <b>{link.title}</b>
+                                {link.description && <small>{link.description}</small>}
+                              </div>
+                            )}
+                            {canEdit && (
+                              <button type="button" className="lx-textbtn dt-danger" onClick={() => handleDeleteLink(index)}>Remove</button>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <p>No links yet. Add the repo, a demo or the pitch deck.</p>
@@ -537,7 +699,7 @@ export default function IdeaDetail() {
               <div className="dt-team">
                 <span>Team</span>
                 <ul>
-                  {idea.team.map((member: any, index: number) => (
+                  {idea.team.map((member, index) => (
                     <li key={index}>
                       <i aria-hidden="true">{member.name?.split(" ").map((n: string) => n[0]).join("").slice(0, 2) || "?"}</i>
                       <div><b>{member.name}</b><small>{member.role || "Team member"}</small></div>
@@ -548,7 +710,7 @@ export default function IdeaDetail() {
             )}
 
             <div className="dt-actions">
-              {user?.email === idea.addedByEmail && stage < stageLabels.length ? (
+              {user?.email?.toLowerCase() === idea.addedByEmail?.toLowerCase() && stage < stageLabels.length ? (
                 <button type="button" className="lx-cta" onClick={() => setShowStageTransition(true)}>
                   Advance to {stageLabels[stage]} ↗
                 </button>
@@ -558,7 +720,7 @@ export default function IdeaDetail() {
               <button type="button" className="lx-textbtn" onClick={share}>Share ↗</button>
             </div>
 
-            {import.meta.env.VITE_DEBUG_MODE === "true" && user?.email === idea.addedByEmail && (
+            {import.meta.env.VITE_DEBUG_MODE === "true" && user?.email?.toLowerCase() === idea.addedByEmail?.toLowerCase() && (
               <div className="dt-debug">
                 <span>Debug: reset stage</span>
                 {[5, 6, 7, 8].map((n) => (

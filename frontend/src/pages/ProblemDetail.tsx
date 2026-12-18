@@ -22,46 +22,119 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { API_BASE } from "@/config/api";
 
+interface ReplyItem {
+  id: string;
+  author: string;
+  avatar: string;
+  content: string;
+  timestamp: string;
+  likes: number;
+  isLiked: boolean;
+  replies: ReplyItem[];
+}
+
+interface CommentItem {
+  id: string;
+  author: string;
+  avatar: string;
+  content: string;
+  timestamp: string;
+  likes: number;
+  isLiked: boolean;
+  replies: ReplyItem[];
+}
+
+interface ApiReply {
+  replyId?: string;
+  id?: string;
+  name?: string;
+  reply?: string;
+  text?: string;
+  createdAt?: string;
+  likedBy?: Array<string | { userEmail?: string | null }>;
+}
+
+interface ApiComment {
+  commentId?: string;
+  id?: string;
+  name?: string;
+  text?: string;
+  comment?: string;
+  createdAt?: string;
+  likedBy?: Array<string | { userEmail?: string | null }>;
+  replies?: ApiReply[];
+}
+
 const ProblemDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [problem, setProblem] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [deleting, setDeleting] = useState(false);
-  const { user } = useUser();
   const { toast } = useToast();
-  const [comments, setComments] = useState<any[]>([]);
+  const { user } = useUser();
+
+  interface ProblemSummary {
+    problemId: string;
+    title: string;
+    briefparagraph?: string;
+    description?: string;
+    background?: string;
+    scalability?: string;
+    marketSize?: string;
+    existingSolutions?: string;
+    currentGaps?: string;
+    targetCustomers?: string;
+    collaborators?: string[];
+    tags?: string[];
+    image?: string;
+    upvotes?: number;
+    upvotedBy?: Array<string | { userEmail?: string | null }>;
+    addedByEmail?: string;
+    addedByName?: string;
+    createdAt?: string;
+  }
+
+  const [problem, setProblem] = useState<ProblemSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"auth" | "missing" | "error" | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [comments, setComments] = useState<CommentItem[]>([]);
 
   // Format date to readable format
   const formatDate = (dateString: string) => {
     try {
       const date = new Date(dateString);
+      if (isNaN(date.getTime())) return dateString || "—";
       return date.toLocaleDateString('en-GB', {
         day: 'numeric',
         month: 'short',
         year: 'numeric'
       });
     } catch (error) {
-      return dateString;
+      return dateString || "—";
     }
   };
 
-  const mapCommentsFromBackend = (backendComments: any[]) => {
-    return (backendComments || []).map((c: any) => ({
-      id: c.commentId,
+  const formatCommentTimestamp = (dateString?: string) => {
+    if (!dateString) return "";
+    const d = new Date(dateString);
+    return isNaN(d.getTime()) ? "" : d.toLocaleString();
+  };
+
+  const mapCommentsFromBackend = (backendComments: ApiComment[]): CommentItem[] => {
+    return (backendComments || []).map((c) => ({
+      id: c.commentId || c.id || "",
       author: c.name || "Anonymous",
-      avatar: `https://ui-avatars.com/api/?name=${c.name || "A"}`,
+      avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name || "A")}`,
       content: c.text || c.comment || "",
-      timestamp: c.createdAt ? new Date(c.createdAt).toLocaleString() : "",
+      timestamp: formatCommentTimestamp(c.createdAt),
       likes: Array.isArray(c.likedBy) ? c.likedBy.length : 0,
       isLiked: hasUpvoted(c.likedBy, user?.email),
       replies: Array.isArray(c.replies)
-        ? c.replies.map((r: any) => ({
-            id: r.replyId,
+        ? c.replies.map((r) => ({
+            id: r.replyId || r.id || "",
             author: r.name || "Anonymous",
-            avatar: `https://ui-avatars.com/api/?name=${r.name || "A"}`,
+            avatar: `https://ui-avatars.com/api/?name=${encodeURIComponent(r.name || "A")}`,
             content: r.reply || r.text || "",
-            timestamp: r.createdAt ? new Date(r.createdAt).toLocaleString() : "",
+            timestamp: formatCommentTimestamp(r.createdAt),
             likes: Array.isArray(r.likedBy) ? r.likedBy.length : 0,
             isLiked: hasUpvoted(r.likedBy, user?.email),
             replies: [],
@@ -77,7 +150,7 @@ const ProblemDetail = () => {
       setDeleting(true);
       await axios.delete(
         `${API_BASE}/problem-api/problems/${problem.problemId}`,
-        { headers: { Authorization: `Bearer ${user?.sessionToken}` } }
+        user.sessionToken ? { headers: { Authorization: `Bearer ${user.sessionToken}` } } : undefined
       );
       
       toast({
@@ -85,12 +158,14 @@ const ProblemDetail = () => {
         description: "The problem has been successfully deleted.",
       });
       
-      window.location.href = '/problems';
-    } catch (err: any) {
+      navigate('/problems');
+    } catch (err: unknown) {
       console.error("Error deleting problem:", err);
+      const axiosErr = axios.isAxiosError(err) ? err : null;
+      const msg = (axiosErr?.response?.data as { message?: string } | undefined)?.message;
       toast({
         title: "Error",
-        description: err.response?.data?.message || "Failed to delete problem",
+        description: msg || "Failed to delete problem",
         variant: "destructive",
       });
     } finally {
@@ -106,6 +181,7 @@ const ProblemDetail = () => {
   // Fetch problem data
   useEffect(() => {
     const fetchProblem = async () => {
+      setLoadError(null);
       try {
         const res = await axios.get(
           `${API_BASE}/problem-api/problems/${id}`
@@ -117,58 +193,115 @@ const ProblemDetail = () => {
         );
 
         setComments(mapCommentsFromBackend(commentsRes.data.comments || []));
-      } catch (err) {
+      } catch (err: unknown) {
         console.error(err);
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        if (status === 401) setLoadError("auth");
+        else if (status === 404) setLoadError("missing");
+        else setLoadError("error");
       } finally {
         setLoading(false);
       }
     };
     
     fetchProblem();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, user?.email]);
 
   const handleAddComment = async (content: string) => {
+    if (!problem?.problemId) return false;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to post a comment.",
+        variant: "destructive",
+      });
+      return false;
+    }
+
     try {
       const res = await axios.post(
         `${API_BASE}/problem-api/problem/${problem.problemId}/comment`,
         {
           comment: content,
-          name: user?.name || "Anonymous",
-          email: user?.email || "anonymous@example.com",
+          name: user.name || user.email,
+          email: user.email,
         }
       );
       setComments(mapCommentsFromBackend(res.data.comments || []));
-    } catch (err) {
+      return true;
+    } catch (err: unknown) {
       console.error("Error adding comment:", err);
+      const msg = axios.isAxiosError(err) ? (err.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Failed to post comment",
+        description: msg || "Please try again.",
+        variant: "destructive",
+      });
+      return false;
     }
   };
 
   const handleLikeComment = async (commentId: string, replyId?: string) => {
+    if (!problem?.problemId) return;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to like comments.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     try {
       const res = await axios.post(
         `${API_BASE}/problem-api/problem/${problem.problemId}/comment/${commentId}/like`,
-        { email: user?.email, replyId: replyId || null }
+        { email: user.email, replyId: replyId || null }
       );
       setComments(mapCommentsFromBackend(res.data.comments || []));
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Error liking comment/reply:", err);
+      const msg = axios.isAxiosError(err) ? (err.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Action failed",
+        description: msg || "Could not update like.",
+        variant: "destructive",
+      });
     }
   };
 
   const handleReply = async (commentId: string, content: string) => {
+    if (!problem?.problemId) return false;
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to reply.",
+        variant: "destructive",
+      });
+      return false;
+    }
+
     try {
       const res = await axios.post(
         `${API_BASE}/problem-api/problem/${problem.problemId}/comment/${commentId}/reply`,
         {
           reply: content,
-          name: user?.name || "Anonymous",
-          email: user?.email || "anonymous@example.com",
+          name: user.name || user.email,
+          email: user.email,
         }
       );
 
       setComments(mapCommentsFromBackend(res.data.comments || []));
-    } catch (err) {
+      return true;
+    } catch (err: unknown) {
       console.error("Error adding reply:", err);
+      const msg = axios.isAxiosError(err) ? (err.response?.data as { message?: string } | undefined)?.message : undefined;
+      toast({
+        title: "Failed to post reply",
+        description: msg || "Please try again.",
+        variant: "destructive",
+      });
+      return false;
     }
   };
 
@@ -185,18 +318,29 @@ const ProblemDetail = () => {
       <div className="page-shell lx dt" style={{ "--lx-accent": "var(--pink)" } as CSSProperties}>
         <div className="lx-section">
           <div className="lx-empty">
-            <strong>Problem not found</strong>
-            <Link to="/problems" className="lx-cta">All problems ↗</Link>
+            <strong>
+              {loadError === "auth"
+                ? "Sign in to view this problem."
+                : loadError === "error"
+                ? "Couldn't load problem."
+                : "Problem not found"}
+            </strong>
+            {loadError === "auth" ? (
+              <Link to="/login" className="lx-cta">Sign in ↗</Link>
+            ) : (
+              <Link to="/problems" className="lx-cta">All problems ↗</Link>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
+  const userEmailLower = user?.email?.toLowerCase();
   const canEditDelete = Boolean(
-    user?.email && (
-      user.email === problem.addedByEmail ||
-      problem.collaborators?.includes(user.email)
+    userEmailLower && (
+      userEmailLower === problem.addedByEmail?.toLowerCase() ||
+      problem.collaborators?.some((c: string) => c?.toLowerCase() === userEmailLower)
     )
   );
 

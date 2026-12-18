@@ -126,7 +126,7 @@ const StartupForm: React.FC = () => {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [questionnaireResponses, setQuestionnaireResponses] = useState<any>(null);
+  const [questionnaireResponses, setQuestionnaireResponses] = useState<Record<string, string | undefined> | null>(null);
   
   // Additional state for dynamic arrays
   const [newFeature, setNewFeature] = useState('');
@@ -137,6 +137,18 @@ const StartupForm: React.FC = () => {
     date: '',
     completed: false
   });
+
+  // Redirect unauthenticated users immediately before filling out the form
+  useEffect(() => {
+    if (!user) {
+      toast({
+        title: "Login Required",
+        description: "Please log in to submit or edit a startup.",
+        variant: "destructive",
+      });
+      navigate('/login');
+    }
+  }, [user, navigate, toast]);
 
   // Pre-populate form with idea and questionnaire data if ideaId is provided
   useEffect(() => {
@@ -154,14 +166,14 @@ const StartupForm: React.FC = () => {
         }
 
         // Otherwise, fetch questionnaire responses from API
-        const responseData = await axios.get(
+        const responseData = await axios.get<Array<{ responses?: Record<string, string | undefined> }>>(
           `${API_BASE}/questionnaire-api/responses/idea/${ideaId}`
         );
 
         if (responseData.data && responseData.data.length > 0) {
           // Merge all questionnaire responses
-          const mergedResponses = {};
-          responseData.data.forEach((questionnaire: any) => {
+          const mergedResponses: Record<string, string | undefined> = {};
+          responseData.data.forEach((questionnaire) => {
             if (questionnaire.responses) {
               Object.assign(mergedResponses, questionnaire.responses);
             }
@@ -288,7 +300,7 @@ const StartupForm: React.FC = () => {
     }
   }, [user, isEditMode, navigate, toast]);
 
-  const populateFormFromResponses = (responses: any) => {
+  const populateFormFromResponses = (responses: Record<string, string | undefined>) => {
     setFormData(prev => ({
       ...prev,
       // Map questionnaire responses to startup form fields
@@ -306,7 +318,7 @@ const StartupForm: React.FC = () => {
       markets: responses.marketSize || responses.targetMarket || prev.markets,
       
       // Funding information
-      fundingStatus: responses.fundingNeeds === "Yes, actively seeking funding" ? "seeking" : 
+      fundingStatus: responses.fundingNeeds === "Yes, actively seeking funding" ? "seeking-funding" : 
                     responses.fundingNeeds === "Bootstrapping for now" ? "bootstrapped" : prev.fundingStatus,
     }));
   };
@@ -491,11 +503,16 @@ const StartupForm: React.FC = () => {
       });
       
       navigate('/startups');
-    } catch (error) {
-      console.error('Error creating startup:', error);
+    } catch (error: unknown) {
+      console.error(isEditMode ? 'Error updating startup:' : 'Error creating startup:', error);
+      const axiosErr = axios.isAxiosError(error) ? error : null;
+      const errData = axiosErr?.response?.data as { message?: string; error?: string } | undefined;
       toast({
         title: "Error",
-        description: "Failed to create startup. Please try again.",
+        description:
+          errData?.message ||
+          errData?.error ||
+          (isEditMode ? "Failed to update startup. Please try again." : "Failed to create startup. Please try again."),
         variant: "destructive",
       });
     } finally {

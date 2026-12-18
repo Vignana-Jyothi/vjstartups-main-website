@@ -49,14 +49,22 @@ interface IdeaFormData {
   attachments: IdeaAttachment[];
 }
 
+interface SelectableProblem {
+  id?: string;
+  problemId: string;
+  title: string;
+  briefparagraph?: string;
+  description?: string;
+}
+
 const IdeaSubmissionForm = () => {
   const [open, setOpen] = useState(false);
   const [teamImagePreviews, setTeamImagePreviews] = useState<{ [key: number]: string }>({});
   const [titleImagePreview, setTitleImagePreview] = useState<string | null>(null);
-  const [problems, setProblems] = useState<any[]>([]);
-  const [filteredProblems, setFilteredProblems] = useState<any[]>([]);
+  const [problems, setProblems] = useState<SelectableProblem[]>([]);
+  const [filteredProblems, setFilteredProblems] = useState<SelectableProblem[]>([]);
   const [problemSearch, setProblemSearch] = useState("");
-  const [selectedProblem, setSelectedProblem] = useState<any>(null);
+  const [selectedProblem, setSelectedProblem] = useState<SelectableProblem | null>(null);
   const [showProblemDropdown, setShowProblemDropdown] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showStageValidator, setShowStageValidator] = useState(false);
@@ -100,7 +108,7 @@ const IdeaSubmissionForm = () => {
     if (open) {
       fetchProblems();
     }
-  }, [open]);
+  }, [open, toast]);
 
   // Filter problems based on search
   useEffect(() => {
@@ -198,8 +206,17 @@ const IdeaSubmissionForm = () => {
   });
 
   const onSubmit = async (data: IdeaFormData) => {
+    if (!user?.email) {
+      toast({
+        title: "Login required",
+        description: "Please sign in to submit an idea.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     try {
-      const formattedTeam = data.teammates.map((teammate, index) => ({
+      const formattedTeam = data.teammates.map((teammate) => ({
         name: teammate.name,
         email: teammate.email,
         role: teammate.role,
@@ -217,8 +234,8 @@ const IdeaSubmissionForm = () => {
       formData.append('mentor', data.mentor || '');
       formData.append('contact', data.contact);
       formData.append('targetCustomers', data.targetCustomers);
-      formData.append('addedByName', user?.name || "Anonymous User");
-      formData.append('addedByEmail', user?.email || "anonymous@example.com");
+      formData.append('addedByName', user.name || user.email);
+      formData.append('addedByEmail', user.email);
       formData.append('team', JSON.stringify(formattedTeam));
       formData.append('tags', JSON.stringify(["New Idea"]));
 
@@ -291,11 +308,16 @@ const IdeaSubmissionForm = () => {
           window.location.reload();
         }
       }
-    } catch (error) {
+    } catch (error: unknown) {
       console.error("Error submitting idea:", error);
+      const axiosErr = axios.isAxiosError(error) ? error : null;
+      const errData = axiosErr?.response?.data as { message?: string; error?: string } | undefined;
       toast({
-        title: "Submission failed",
-        description: "Please try again later.",
+        title: axiosErr?.response?.status === 401 ? "Session expired" : "Submission failed",
+        description:
+          errData?.message ||
+          errData?.error ||
+          "Please try again later.",
         variant: "destructive",
       });
     }
@@ -623,7 +645,7 @@ const IdeaSubmissionForm = () => {
               {...register("contact", {
                 required: "Contact phone number is required",
                 pattern: {
-                  value: /^(\+91[\-\s]?)?[0]?(91)?[6789]\d{9}$/,
+                  value: /^(\+91[-\s]?)?[0]?(91)?[6789]\d{9}$/,
                   message: "Invalid Indian phone number format"
                 }
               })}

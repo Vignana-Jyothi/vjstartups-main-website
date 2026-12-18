@@ -45,6 +45,18 @@ const UpdateProblemForm = () => {
   });
   const { errors, isSubmitting } = formState;
 
+  // Redirect unauthenticated users to login immediately (matching SubmitProblem)
+  useEffect(() => {
+    if (!user) {
+      toast({
+        title: "Login Required",
+        description: "Please log in to update a problem.",
+        variant: "destructive",
+      });
+      navigate("/login");
+    }
+  }, [user, navigate, toast]);
+
   // Fetch existing problem data
   useEffect(() => {
     const fetchProblem = async () => {
@@ -82,7 +94,7 @@ const UpdateProblemForm = () => {
       }
     };
     fetchProblem();
-  }, [id, reset, toast, user?.name]);
+  }, [id, reset, setValue, toast, user?.name]);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -102,15 +114,15 @@ const UpdateProblemForm = () => {
   const validateCollaborators = (collaboratorsText: string) => {
     if (!collaboratorsText.trim()) {
       setCollaboratorErrors([]);
-      return [];
+      return { validEmails: [] as string[], invalidEmails: [] as string[] };
     }
 
     const emails = collaboratorsText.split(",").map(email => email.trim()).filter(email => email);
-    const invalidEmails = emails.filter(email => !email.endsWith('@vnrvjiet.in'));
-    const validEmails = emails.filter(email => email.endsWith('@vnrvjiet.in'));
+    const invalidEmails = emails.filter(email => !email.toLowerCase().endsWith('@vnrvjiet.in'));
+    const validEmails = emails.filter(email => email.toLowerCase().endsWith('@vnrvjiet.in'));
     
     setCollaboratorErrors(invalidEmails);
-    return validEmails;
+    return { validEmails, invalidEmails };
   };
 
  const handleDialogChange = (isOpen: boolean) => {
@@ -135,11 +147,11 @@ const UpdateProblemForm = () => {
     }
 
     // Validate collaborators before submission
-    const validCollaborators = validateCollaborators(data.collaborators || "");
-    if (collaboratorErrors.length > 0) {
+    const { validEmails: validCollaborators, invalidEmails } = validateCollaborators(data.collaborators || "");
+    if (invalidEmails.length > 0) {
       toast({
         title: "Invalid collaborators",
-        description: `The following emails are invalid: ${collaboratorErrors.join(", ")}. Only @vnrvjiet.in emails are allowed.`,
+        description: `The following emails are invalid: ${invalidEmails.join(", ")}. Only @vnrvjiet.in emails are allowed.`,
         variant: "destructive",
       });
       return;
@@ -170,16 +182,17 @@ const UpdateProblemForm = () => {
       const response = await axios.put(
         `${API_BASE}/problem-api/problems/${id}`,
         formData,
-        { headers: { Authorization: `Bearer ${user.sessionToken}` } }
+        user.sessionToken ? { headers: { Authorization: `Bearer ${user.sessionToken}` } } : undefined
       );
 
       toast({ title: "Problem updated successfully!" });
       // Navigate back to the problem detail page
       navigate(`/problems/${id}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
+      const msg = axios.isAxiosError(err) ? (err.response?.data as { message?: string } | undefined)?.message : undefined;
       toast({
-        title: err.response?.data?.message || "Failed to update problem",
+        title: msg || "Failed to update problem",
         variant: "destructive",
       });
     }
